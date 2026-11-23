@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#101713" />
+    <meta
+      name="description"
+      content="Sir Knote. A quiet place for your notes and lists. Saved on your device."
+    />
+    <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./style.css" />
+    <link
+      rel="preload"
+      href="./assets/instrument_sans_regular.ttf"
+      as="font"
+      type="font/ttf"
+      crossorigin
+    />
+    <title>Sir Knote</title>
+  </head>
+  <body>
+    <a class="skip" href="#workspace">Skip to notes</a>
+    <main id="app" aria-label="Sir Knote" aria-busy="true"></main>
+    <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <input
+      id="import-file"
+      type="file"
+      accept="application/json,.json"
+      hidden
+    />
+    <input id="photo-file" type="file" accept="image/*" multiple hidden />
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
