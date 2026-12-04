@@ -1,4 +1,5 @@
 export const icons = {
+  redo: '<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(24 0) scale(-1 1)"><path d="M18.92,17.95A7.3,7.3 0 1 0 5.37,15.32M8.79,12.55L5.37,15.32L2.6,11.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g></svg>', 
   fullscreen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   back: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4,12H4.8M10.6,6.2L4.8,12L10.6,17.8" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/></svg>',
   bowtie:
@@ -16,7 +17,7 @@ export const icons = {
   copy: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.7,8.5H18.3A2.2,2.2 0 0 1 20.5,10.7V18.3A2.2,2.2 0 0 1 18.3,20.5H10.7A2.2,2.2 0 0 1 8.5,18.3V10.7A2.2,2.2 0 0 1 10.7,8.5ZM15.5,8.5V5.7A2.2,2.2 0 0 0 13.3,3.5H5.7A2.2,2.2 0 0 0 3.5,5.7V13.3A2.2,2.2 0 0 0 5.7,15.5H8.5" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/></svg>',
   divider:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4,12H20" fill="none" stroke-width="1.5" stroke-linecap="round" stroke="currentColor"/><path d="M9.5,5.5H14.5L12,9ZM9.5,18.5H14.5L12,15Z" fill="currentColor"/></svg>',
-  edit: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"></svg>',
+  edit: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(45 12 12)"><path d="M12,21.2L7.6,14.2L8.6,9.4H15.4L16.4,14.2L12,21.2ZM12,21V16.6M8.8,9.4V6.6H15.2V9.4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M11,15.2a1,1 0 1,0 2,0a1,1 0 1,0 -2,0Z" fill="currentColor"/></g></svg>' ,
   flask:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9,3.2H15M10.3,3.4V9L5,18.1A1.9,1.9 0 0 0 6.6,21H17.4A1.9,1.9 0 0 0 19,18.1L13.7,9V3.4M7.2,14.8H16.8" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/><path d="M9.85,17.7a0.95,0.95 0 1,0 1.9,0a0.95,0.95 0 1,0 -1.9,0ZM13.2,16.9a0.7,0.7 0 1,0 1.4,0a0.7,0.7 0 1,0 -1.4,0Z" fill="currentColor"/></svg>',
   folder:

@@ -1,10 +1,11 @@
-const CACHE = `sir-knote-${self.registration.scope}-v2`;
+const CACHE = `sir-knote-${self.registration.scope}-v3`;
 const CACHE_PREFIX = `sir-knote-${self.registration.scope}-`;
 const ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./native-patterns.js",
   "./model.js",
   "./storage.js",
   "./icons.js",
@@ -66,3 +67,4 @@ self.addEventListener("fetch", (event) => {
       ),
   );
 });
+

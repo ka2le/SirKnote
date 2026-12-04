@@ -1,3 +1,4 @@
+import { storageBox, storageTheme, sortNotes, sortChoices } from "./native-patterns.js";
 import { icons } from "./icons.js";
 import { read, write } from "./storage.js";
 import {
@@ -6,9 +7,7 @@ import {
   newItem,
   heading,
   matches,
-  sorted,
   moveItem,
-  visibleRows,
   plainText,
   palette,
   importBackup,
@@ -35,8 +34,16 @@ let book,
   openId = null,
   query = "",
   filters = [],
+  filterQuery = "",
+  themeFilter = null,
+  contextNoteId = null,
+  selecting = false,
+  selectedNotes = new Set(),
+  selectionNotice = false,
   listQuery = "",
   undoStack = [],
+  redoStack = [],
+  noteTagQuery = "",
   undoGroup = "",
   undoTime = 0;
 let saveTimer,
@@ -56,26 +63,21 @@ const date = (stamp) =>
     month: "short",
     day: "numeric",
   });
-const fullDate = (stamp) =>
-  new Date(stamp).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
 const tagLabel = (t) =>
   `<span class="tag-label" style="--accent:${t.color}">${esc(t.label || t.name)}</span>`;
 
 // Update controls in place: fullscreen/window changes must not rebuild draft fields.
 let fullscreenExitAt = 0;
 function fullscreenControl() {
-  return `<details class="menu fullscreen-menu"><summary class="tool" aria-label="Fullscreen options" title="Fullscreen options">${icon("fullscreen")}</summary><div class="menu-panel"><button type="button" data-action="fullscreen" aria-pressed="false">Enter fullscreen</button><p class="fullscreen-help">Tap or click to fill the screen. To leave, use Exit fullscreen here or press Esc. Keyboard: focus this menu, press Enter, then Tab to the button.</p><p class="fullscreen-unavailable" hidden>This browser does not support fullscreen. Use its own fullscreen command if available.</p></div></details>`;
+  return `<button type="button" data-action="fullscreen" aria-pressed="false">${icon("fullscreen")}<span>Fullscreen</span></button><p class="fullscreen-unavailable" hidden>This browser does not support fullscreen. Use its fullscreen command if available.</p>`;
 }
 function updateFullscreen() {
   document.querySelectorAll('[data-action="fullscreen"]').forEach((button) => {
     const active = !!document.fullscreenElement;
-    button.textContent = active ? "Exit fullscreen" : "Enter fullscreen";
+    button.querySelector("span").textContent = active ? "Exit fullscreen" : "Fullscreen";
     button.setAttribute("aria-pressed", String(active));
     button.disabled = !active && !document.fullscreenEnabled;
-    button.closest(".menu-panel").querySelector(".fullscreen-unavailable").hidden = !button.disabled;
+    button.parentElement.querySelector(".fullscreen-unavailable").hidden = !button.disabled;
   });
 }
 async function toggleFullscreen() {
@@ -85,7 +87,7 @@ async function toggleFullscreen() {
     else notify("Fullscreen is unavailable in this browser. Your notes remain usable here.");
   } catch (error) {
     console.warn("Fullscreen request failed:", error);
-    notify("Could not change fullscreen. Try again using Fullscreen options, or use your browser's fullscreen command.");
+    notify("Could not change fullscreen. Try again from the options menu, or use your browser's fullscreen command.");
   }
   updateFullscreen();
 }
@@ -146,6 +148,7 @@ function flush() {
   return saving;
 }
 function remember(group = "") {
+  redoStack = [];
   const now = Date.now();
   if (!group || undoGroup !== group || now - undoTime > 1200) {
     undoStack.push({ book: structuredClone(book), openId });
@@ -173,6 +176,7 @@ function editNote(fn, options = {}) {
 function undo() {
   const previous = undoStack.pop();
   if (!previous) return;
+  redoStack.push({ book: structuredClone(book), openId });
   book = previous.book;
   openId = previous.openId;
   undoGroup = "";
@@ -181,10 +185,28 @@ function undo() {
   renderAll();
   notify("Undone");
 }
+function redo() {
+  const next = redoStack.pop();
+  if (!next) return;
+  undoStack.push({ book: structuredClone(book), openId });
+  book = next.book;
+  openId = next.openId;
+  undoGroup = "";
+  persist(); setHash(); renderAll();
+  notify("Redone");
+}
+function historyTools() {
+  return tool("undoall", "Undo", "undo", undoStack.length ? "" : "disabled") + (redoStack.length ? tool("redo", "Redo", "redo") : "");
+}
+function hasContent(n) {
+  return !!(n.title.trim() || n.body.trim() || n.items.some(r => r.section || r.text.trim()) || n.photos.length);
+}
 function refreshUndo() {
-  document
-    .querySelectorAll('[data-action="undo"]')
-    .forEach((b) => (b.disabled = !undoStack.length));
+  document.querySelectorAll('[data-action="undo"]').forEach(b => b.disabled = !undoStack.length);
+  const controls = $(".bottom-undo");
+  if (controls) controls.innerHTML = historyTools();
+  const blankSwitch = $(".blank-switch");
+  if (blankSwitch) blankSwitch.hidden = hasContent(current());
 }
 function setHash() {
   history.replaceState(
@@ -197,8 +219,15 @@ function setHash() {
 }
 function go(id, focus = false) {
   overviewScroll = $(".notes-scroll")?.scrollTop || overviewScroll;
+  // Android NotesController.open keeps history only for the note being opened.
+  if (id && id !== openId) {
+    undoStack = undoStack.filter(step => step.openId === id);
+    redoStack = redoStack.filter(step => step.openId === id);
+    undoGroup = "";
+  }
   openId = id;
   listQuery = "";
+  themeFilter = null;
   setHash();
   renderAll();
   if (id && focus) {
@@ -220,9 +249,9 @@ function tile(n) {
         .map((r) => r.text.trim())
         .join("  ·  ")
     : n.body.trim();
-  return `<button type="button" class="tile${n.color ? " colored" : ""}${openId === n.id ? " selected" : ""}" ${n.color ? `style="--accent:${n.color}"` : ""} data-action="open" data-id="${n.id}" aria-label="Open ${esc(heading(n))}" ${openId === n.id ? 'aria-current="true"' : ""}>
-    <span class="tile-head"><span class="tile-title">${esc(heading(n))}</span>${n.pinned ? icon("pin") : ""}</span>
-    ${preview ? `<span class="preview${n.list ? " list-preview" : ""}">${esc(preview)}</span>` : ""}
+  return `<button type="button" class="tile${selecting && selectedNotes.has(n.id) ? " selecting-selected" : ""}${n.color ? " colored" : ""}${openId === n.id ? " selected" : ""}" ${n.color ? `style="--accent:${n.color}"` : ""} data-action="open" data-id="${n.id}" aria-label="${selecting ? "Select" : "Open"} ${esc(heading(n))}" ${selecting ? `role="checkbox" aria-checked="${selectedNotes.has(n.id)}"` : ""} ${openId === n.id ? 'aria-current="true"' : ""}>
+    <span class="tile-head"><span class="${n.title.trim() ? "tile-title" : "tile-content"}">${esc(n.title.trim() || preview)}</span>${selecting ? `<span class="selection-tick">${selectedNotes.has(n.id) ? "☑" : "☐"}</span>` : ""}${n.pinned ? icon("pin") : ""}</span>
+    ${n.title.trim() && preview ? `<span class="preview${n.list ? " list-preview" : ""}">${esc(preview)}</span>` : ""}
     ${
       n.photos.length
         ? `<span class="tile-photos">${n.photos
@@ -240,28 +269,50 @@ function tile(n) {
       .join("")}</span>
   </button>`;
 }
+function clearSelection() {
+  if(selectedNotes.size) selectionNotice=true;
+  selectedNotes.clear();
+}
+function selectionControls() {
+  if(!selecting) return "";
+  const selected=book.notes.filter(n=>selectedNotes.has(n.id));
+  return `<span>${selected.length} selected</span><details class="menu"><summary class="text-tool ${selected.length ? "active" : ""}" aria-label="Tags for selected notes">Tags</summary><div class="menu-panel">${book.tags.map(t=>{const count=selected.filter(n=>n.tags.includes(t.id)).length;return `<div class="selection-tag"><span style="color:${t.color}">${esc(t.name)}</span>${selected.length && count<selected.length ? `<button data-action="selection-tag-add" data-id="${t.id}" aria-label="Add ${esc(t.name)} to selected notes">Add</button>` : ""}${count ? `<button data-action="selection-tag-remove" data-id="${t.id}" aria-label="Remove ${esc(t.name)} from selected notes">Remove</button>` : ""}</div>`;}).join("")}</div></details><button class="text-tool active" data-action="selection-done">Done</button>${selectionNotice?'<small>Selection updated for the changed view</small>':''}`;
+}
 function renderGrid() {
-  const visible = sorted(book.notes).filter((n) => matches(n, query, filters));
+  const visible = sortNotes(book.notes, book.sort).filter((n) => matches(n, query, filters));
+  const visibleIds=new Set(visible.map(n=>n.id));
+  for(const id of selectedNotes) if(!visibleIds.has(id)) {selectedNotes.delete(id);selectionNotice=true;}
+  const selection=$(".selection-controls");
+  if(selection) {selection.innerHTML=selectionControls();selection.hidden=!selecting;}
   const grid = $("#workspace");
   if (!grid) return;
   grid.innerHTML = visible.length
     ? `<div class="note-grid">${visible.map(tile).join("")}</div>`
     : `<div class="empty"><span class="bowtie">${icon("bowtie")}</span><span>${book.notes.length ? "Nothing matches" : "Nothing written yet"}</span></div>`;
-  $(".overview-count").textContent = book.notes.length || "";
+
 }
-function tabs() {
-  return `<button type="button" class="tag-tab${!filters.length ? " active" : ""}" aria-pressed="${!filters.length}" data-action="filter-all">All</button>${book.tags.map((t) => `<button type="button" class="tag-tab${filters.includes(t.id) ? " active" : ""}" data-action="filter" data-id="${t.id}" aria-pressed="${filters.includes(t.id)}"><span class="tag-dot" style="--accent:${t.color}"></span>${esc(t.label || t.name)}</button>`).join("")}`;
+function filterItems() {
+  const matching = book.tags.filter(t => `${t.name} ${t.label}`.toLocaleLowerCase().includes(filterQuery.trim().toLocaleLowerCase()));
+  return `${filters.length ? menuAction("Clear filters", "filter-all") : ""}<div class="filter-heading mono">Configured tags</div>${matching.map(t => `<button type="button" class="filter-choice" data-action="filter" data-id="${t.id}" role="menuitemcheckbox" aria-checked="${filters.includes(t.id)}"><span style="color:${t.color}">${esc(t.name)}</span><span class="filter-count">${book.notes.filter(n=>n.tags.includes(t.id)).length || ""}</span><input type="checkbox" tabindex="-1" aria-hidden="true" ${filters.includes(t.id)?"checked":""}></button>`).join("") || '<p class="subtle">No matching tags</p>'}`;
+}
+function searchControls() {
+  return `<div class="search overview-search"><input type="search" id="search" placeholder="Search" aria-label="Search notes" value="${esc(query)}" autocomplete="off">${tool("close", "Clear search", "clear-search", query ? "" : "hidden")}
+    <details class="menu filter-menu"><summary class="text-tool ${filters.length ? "active" : ""}" aria-label="Filter notes">${filters.length ? `Filter · ${filters.length}` : "Filter"}</summary><div class="menu-panel"><input id="filter-search" type="search" placeholder="Find tag" aria-label="Find tag" value="${esc(filterQuery)}"><div id="filter-items">${filterItems()}</div></div></details>
+    <details class="menu"><summary class="text-tool" aria-label="Sort notes">${icon("sort")}Sort</summary><div class="menu-panel">${sortChoices.map(([value,label])=>`<button type="button" data-action="sort-overview" data-sort="${value}" role="menuitemradio" aria-checked="${(book.sort||"manual")===value}">${esc(label)}${(book.sort||"manual")===value ? icon("check") : ""}</button>`).join("")}</div></details></div>`;
+}
+function storageFilters(n) {
+  const themes = [...new Set(n.items.filter(r=>!r.section).map(r=>storageTheme(r.text)))];
+  return `<nav class="tags storage-themes" aria-label="Box themes"><button class="tag-tab ${!themeFilter?"active":""}" data-action="storage-theme" aria-pressed="${!themeFilter}">All</button>${themes.map(t=>`<button class="tag-tab ${themeFilter===t?"active":""}" data-action="storage-theme" data-theme="${esc(t)}" aria-pressed="${themeFilter===t}">${esc(t)}</button>`).join("")}</nav>`;
 }
 function renderAll() {
   if (openId && !current()) openId = null;
   app.className = openId ? "is-open" : "is-closed";
   app.setAttribute("aria-busy", "false");
   app.innerHTML = `<section class="sidebar" aria-label="Notes overview">
-    <div class="brand">${icon("bowtie")}<span>SIR KNOTE</span></div>
-    <header class="topbar"><h1>Notes<span class="overview-count"></span></h1>${tool("undoall", "Undo", "undo", undoStack.length ? "" : "disabled")}
-      <details class="menu"><summary class="tool" aria-label="Notes options" title="Notes options">${icon("more")}</summary><div class="menu-panel">${menuAction("Manage tags", "manage-tags", "tag")}${menuAction("Import backup", "import", "folder")}${menuAction("Export backup", "export", "copy")}</div></details>${fullscreenControl()}${tool("settings", "Settings", "settings")}</header>
-    <div class="search">${icon("search")}<input type="search" id="search" placeholder="Search notes" aria-label="Search notes" value="${esc(query)}" autocomplete="off">${tool("close", "Clear search", "clear-search", query ? "" : "hidden")}</div>
-    <nav class="tags" aria-label="Filter notes by tags">${tabs()}</nav>
+    <header class="topbar"><h1>Notes</h1>${undoStack.length ? tool("undoall", "Undo", "undo") : ""}${redoStack.length ? tool("redo", "Redo", "redo") : ""}
+      <details class="menu"><summary class="tool" aria-label="Notes options" title="Notes options">${icon("more")}</summary><div class="menu-panel">${!selecting && book.notes.length ? menuAction("Select notes", "select-notes") : ""}${menuAction("Manage tags", "manage-tags", "tag")}${menuAction("Import backup", "import", "folder")}${menuAction("Export backup", "export", "copy")}<hr>${fullscreenControl()}</div></details>${tool("settings", "Settings", "settings")}</header>
+    ${searchControls()}
+    <div class="selection-controls" ${selecting?"":"hidden"}>${selectionControls()}</div>
     <div class="notes-scroll" id="workspace" tabindex="-1"></div>
     <div class="creation" aria-label="Create">${tool("note", "New note", "new-note")}${tool("list", "New list", "new-list")}</div>
   </section>
@@ -273,49 +324,37 @@ function renderAll() {
   document.querySelectorAll("textarea").forEach(resize);
 }
 function editor(n) {
-  return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${!n.list ? tool("image", "Attach images", "photos") : n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : ""}<span class="space"></span><span class="mono save-state" aria-live="polite">Saved</span>${fullscreenControl()}${!n.list ? tool("copy", "Copy note", "copy") : ""}
+  return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${!n.list ? tool("image", "Attach images", "photos") : n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : ""}<span class="space"></span>${!n.list ? tool("copy", "Copy note", "copy") : ""}
     <details class="menu"><summary class="tool" aria-label="Note options" title="Note options">${icon("more")}</summary><div class="menu-panel">
-    ${n.list ? menuAction("Uncheck all", "uncheck-all", "uncheck") + menuAction("Check all", "check-all", "check") + menuAction("Delete all checked", "delete-checked", "trash", true) + menuAction("Copy list", "copy", "copy") + "<hr>" : ""}
-    ${menuAction(n.pinned ? "Unpin" : "Pin", "pin", "pin")}${menuAction("Tags & color", "note-tags", "tag")}<hr>${menuAction("Delete", "delete-note", "trash", true)}</div></details></header>
+    ${n.list ? (n.items.some(r=>!r.section && r.checked) ? menuAction("Uncheck all", "uncheck-all", "uncheck") : "") + `<button type="button" data-action="delete-checked" class="danger" ${n.items.some(r=>!r.section && r.checked) ? "" : 'disabled title="Check an item to delete checked items"'}>Delete all checked</button>` + (n.items.some(r=>!r.section && !r.checked) ? menuAction("Check all", "check-all", "check") : "") + menuAction("Copy list", "copy", "copy") + "<hr>" : ""}
+    ${menuAction(n.pinned ? "Unpin" : "Pin", "pin", "pin")}<hr>${menuAction("Delete", "delete-note", "trash", true)}<hr>${fullscreenControl()}</div></details></header>
     <div class="editor-scroll${n.kind === "storage" ? " storage" : ""}">
-      <div class="editor-heading"><textarea class="note-title" rows="1" placeholder="Title" aria-label="Title" data-field="title" spellcheck="true">${esc(n.title)}</textarea>
+      <div class="editor-heading"><div class="title-line"><textarea class="note-title" rows="1" placeholder="Title" aria-label="Title" data-field="title" spellcheck="true">${esc(n.title)}</textarea>${tool("edit", n.list ? "Edit list" : "Edit note", "note-tags")}</div>
         <button type="button" class="meta-edit" data-action="note-tags" aria-label="${n.list ? "Edit tags, color and list type" : "Edit tags and color"}">${icon("tag")}${n.color ? `<span class="color-chip" style="--accent:${n.color}"></span>` : ""}${book.tags
           .filter((t) => n.tags.includes(t.id))
           .map(tagLabel)
           .join("")}${n.pinned ? icon("pin") : ""}</button></div>
-      ${n.list ? `${n.kind === "storage" ? `<div class="search list-search">${icon("search")}<input type="search" id="list-search" aria-label="Search boxes" placeholder="Search boxes" value="${esc(listQuery)}"></div>` : ""}<div class="list-rows">${renderRows(n)}</div>` : `<textarea class="note-body" aria-label="Write" placeholder="Write…" data-field="body" spellcheck="true">${esc(n.body)}</textarea>`}
+      ${n.list ? `${n.kind === "storage" ? `<div class="search list-search"><input type="search" id="list-search" aria-label="Search boxes" placeholder="Search boxes" value="${esc(listQuery)}"></div>${storageFilters(n)}` : ""}<div class="list-rows">${renderRows(n)}</div>` : `<textarea class="note-body" aria-label="Write" placeholder="Write…" data-field="body" spellcheck="true">${esc(n.body)}</textarea>`}
       <div class="photos">${n.photos.map((p) => `<button class="photo" type="button" data-action="photo" data-id="${p.id}" aria-label="View ${esc(p.name)}"><img src="${p.data}" alt="${esc(p.name)}" loading="lazy"></button>`).join("")}</div>
-      <div class="footer-meta mono"><span title="${esc(fullDate(n.created))}">Created ${esc(date(n.created))}</span><span>${n.list ? `${n.items.filter((r) => !r.section && r.checked).length}/${n.items.filter((r) => !r.section).length}` : `${n.body.trim() ? n.body.trim().split(/\s+/u).length : 0} words`}</span></div>
-    </div>`;
+    </div><div class="blank-switch" ${hasContent(n) ? "hidden" : ""}>${tool(n.list ? "note" : "list", n.list ? "Switch to note" : "Switch to list", "switch-blank")}</div><div class="bottom-undo" aria-label="Edit history">${historyTools()}</div>`;
 }
 function renderRows(n) {
-  let inherited = null,
-    seenChecked = false;
-  return (
-    visibleRows(n)
-      .filter(
-        (r) =>
-          r.section ||
-          r.text.toLocaleLowerCase().includes(listQuery.toLocaleLowerCase()),
-      )
-      .map((r) => {
-        if (r.section) inherited = r.colorBelow ? r.sectionColor : null;
-        const color = r.section ? r.sectionColor : inherited;
-        let divider = "";
-        if (r.checked && !seenChecked && !n.items.some((x) => x.section)) {
-          seenChecked = true;
-          divider = '<div class="completed-label">Checked</div>';
-        }
-        return `${divider}<div class="list-row${r.section ? " section" : ""}${r.checked ? " checked" : ""}" data-row="${r.id}" ${color ? `style="--accent:${color};${!r.section ? `--row-bg:color-mix(in srgb,${color} 8%,transparent)` : ""}"` : ""}>
-      <button type="button" class="grip" draggable="true" data-action="row-order" data-id="${r.id}" title="Reorder item. Alt + Up or Down also moves it." aria-label="Reorder ${esc(r.text || (r.section ? "section" : "item"))}">${icon("grip")}</button>
-      ${r.section ? "" : `<label class="check-wrap"><input type="checkbox" data-field="checked" data-id="${r.id}" aria-label="${r.checked ? "Uncheck" : "Check"} ${esc(r.text || "item")}" ${r.checked ? "checked" : ""}></label>`}
-      <textarea rows="1" class="row-text" data-field="row" data-id="${r.id}" aria-label="${r.section ? "Section name" : "List item"}" placeholder="${r.section ? "Section name" : "Item"}" spellcheck="true">${esc(r.text)}</textarea>
-      ${r.section ? tool("settings", "Section settings", "section-settings", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-settings"') : ""}${tool("close", r.section ? "Delete section" : "Delete item", "remove-row", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-remove"')}
-    </div>`;
-      })
-      .join("") +
-    `<div class="add-row">${tool("plus", "Add checklist item", "add-item")}${tool("divider", "Add section", "add-section")}</div>`
-  );
+  const colors = new Map(); let inherited = null;
+  for (const r of n.items) {
+    if(r.section) inherited = r.colorBelow ? r.sectionColor : null;
+    colors.set(r.id, r.section ? r.sectionColor : inherited);
+  }
+  const matchesRow = r => r.section || (r.text.toLocaleLowerCase().includes(listQuery.toLocaleLowerCase()) && (!themeFilter || storageTheme(r.text)===themeFilter));
+  const rows = n.items.filter(matchesRow);
+  const rowHTML = r => {
+    const color = colors.get(r.id), box = n.kind==='storage' && !r.section ? storageBox(r.text) : null;
+    const grip = `<button type="button" class="grip" draggable="true" data-action="row-order" data-id="${r.id}" title="Reorder item. Alt + Up or Down also moves it." aria-label="Reorder ${esc(r.text || (r.section ? "section" : "item"))}">${icon("grip")}</button>`;
+    const check = r.section ? "" : `<label class="check-wrap"><input type="checkbox" data-field="checked" data-id="${r.id}" aria-label="${r.checked ? "Uncheck" : "Check"} ${esc(r.text || "item")}" ${r.checked ? "checked" : ""}></label>`;
+    const field = box ? `<textarea rows="1" class="box-number${box.label.length>3?" long":""}" data-field="box-label" data-id="${r.id}" aria-label="Box number">${esc(box.label)}</textarea><div class="box-content"><textarea rows="1" class="row-text" data-field="box-contents" data-id="${r.id}" aria-label="Contents" placeholder="Contents" spellcheck="true">${esc(box.contents)}</textarea><span class="box-theme mono">${esc(storageTheme(r.text))}</span></div>` : `<textarea rows="1" class="row-text" data-field="row" data-id="${r.id}" aria-label="${r.section ? "Section name" : "List item"}" placeholder="${r.section ? "Section name" : "Item"}" spellcheck="true">${esc(r.text)}</textarea>`;
+    return `<div class="list-row${r.section ? " section" : ""}${r.checked ? " checked" : ""}${box ? " box-row" : ""}" data-row="${r.id}" ${color ? `style="--accent:${color};--row-bg:color-mix(in srgb,${color} 10%,transparent)"` : ""}>${grip}${check}${field}${r.section ? tool("settings", "Section settings", "section-settings", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-settings"') : ""}${tool("close", r.section ? "Delete section" : "Delete item", "remove-row", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-remove"')}</div>`;
+  };
+  const unchecked=rows.filter(r=>r.section || !r.checked), checked=rows.filter(r=>!r.section && r.checked);
+  return unchecked.map(rowHTML).join("") + `${!unchecked.some(r=>!r.section) && (listQuery || themeFilter) ? '<p class="subtle no-boxes">No matching boxes</p>' : ''}<div class="add-row">${tool("plus", "Add checklist item", "add-item")}${tool("divider", "Add section", "add-section")}</div>` + (checked.length ? `<div class="completed-label">Checked · ${checked.length}</div>${checked.map(rowHTML).join("")}` : "");
 }
 function resize(el) {
   const scrollTop = $(".editor-scroll")?.scrollTop;
@@ -323,9 +362,10 @@ function resize(el) {
   el.style.height = `${el.scrollHeight}px`;
   if (scrollTop != null) $(".editor-scroll").scrollTop = scrollTop;
 }
-function focusRow(id) {
-  const field = $(`[data-field="row"][data-id="${id}"]`);
+function focusRow(id, cursor = null) {
+  const field = $(`[data-field="row"][data-id="${id}"], [data-field="box-contents"][data-id="${id}"]`);
   field?.focus();
+  if (field && cursor != null) field.setSelectionRange(cursor, cursor);
   field?.scrollIntoView({ block: "nearest" });
 }
 function addRow(section = false, after = null) {
@@ -334,12 +374,50 @@ function addRow(section = false, after = null) {
     const index = after
       ? n.items.findIndex((r) => r.id === after) + 1
       : n.items.length;
+    if(!section) {
+      row.checked = !!(after && n.items[index-1]?.checked);
+      if(n.kind === "storage") row.text = storagePrefix(n);
+    }
     n.items.splice(index, 0, row);
   });
   focusRow(row.id);
 }
+function storagePrefix(n) {
+  return `${Math.max(0, ...n.items.filter(r=>!r.section).map(r=>Number(storageBox(r.text)?.label.match(/^\d+/)?.[0]) || 0)) + 1} - `;
+}
+function splitRow(field) {
+  const n=current(), source=n.items.find(r=>r.id===field.dataset.id);
+  if(source.section) { addRow(false,source.id); return; }
+  const offset=field.dataset.field === "box-contents" ? source.text.length-field.value.length : 0;
+  const start=offset+field.selectionStart, end=offset+field.selectionEnd;
+  const prefix=n.kind === "storage" ? storagePrefix(n) : "";
+  const row={...newItem(),text:prefix+source.text.slice(end),checked:source.checked};
+  editNote(n=>{
+    const index=n.items.findIndex(r=>r.id===source.id);
+    n.items[index].text=source.text.slice(0,start);
+    n.items.splice(index+1,0,row);
+  });
+  focusRow(row.id,0);
+}
+function mergeRow(field) {
+  const n=current(), source=n.items.find(r=>r.id===field.dataset.id);
+  if(source.section) return false;
+  const rows=n.items.filter(r=>source.checked ? !r.section && r.checked : r.section || !r.checked);
+  const previous=rows[rows.findIndex(r=>r.id===source.id)-1];
+  if(!previous || previous.section) return false;
+  const cursor=previous.text.length;
+  editNote(n=>{
+    n.items.find(r=>r.id===previous.id).text+=source.text;
+    n.items=n.items.filter(r=>r.id!==source.id);
+  });
+  const next=$(`[data-field="row"][data-id="${previous.id}"], [data-field="box-contents"][data-id="${previous.id}"]`);
+  const offset=next?.dataset.field === "box-contents" ? current().items.find(r=>r.id===previous.id).text.length-next.value.length : 0;
+  focusRow(previous.id,Math.max(0,cursor-offset));
+  return true;
+}
 function showDialog(title, html, context = null) {
   dialogContext = context;
+  dialog.classList.toggle("bottom-sheet", context?.type === "section" || context?.type === "tags" && !context.manage);
   dialog.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${tool("close", "Close dialog", "close-dialog")}</div><div class="dialog-body">${html}</div>`;
   if (!dialog.open) dialog.showModal();
 }
@@ -367,9 +445,12 @@ function tagsDialog(manage = false) {
           }`
         : ""
     }
-    <div>${book.tags.map((t) => `<div class="tag-choice">${n ? `<label><input type="checkbox" data-field="tag" data-id="${t.id}" ${n.tags.includes(t.id) ? "checked" : ""}><span style="color:${t.color}">${esc(t.name)}</span></label>` : `<span style="color:${t.color};flex:1">${esc(t.name)}</span>`}${tool("edit", `Edit ${t.name}`, "edit-tag", `data-id="${t.id}"`)}</div>`).join("")}</div><button type="button" class="button" data-action="new-tag">${icon("plus")} New tag</button>`,
+    ${n ? `<span class="field-label">Tags</span><div class="loose-tag-entry"><input type="search" id="note-tag-search" aria-label="Find or add tag" placeholder="Find or add tag" value="${esc(noteTagQuery)}">${tool("plus", "Add loose tag", "add-loose-tag", noteTagQuery.trim() ? "" : "disabled")}</div><div class="note-tag-tokens">${noteTagTokens(n)}</div>` : `<div>${book.tags.map(t=>`<div class="tag-choice"><span style="color:${t.color};flex:1">${esc(t.name)}</span>${tool("edit", `Edit ${t.name}`, "edit-tag", `data-id="${t.id}"`)}</div>`).join("")}</div><button type="button" class="button" data-action="new-tag">${icon("plus")} New tag</button>`}`,
     { type: "tags", manage },
   );
+}
+function noteTagTokens(n) {
+  return book.tags.filter(t => `${t.name} ${t.label}`.toLocaleLowerCase().includes(noteTagQuery.trim().toLocaleLowerCase())).map(t=>`<button type="button" class="note-tag-token" style="--accent:${t.color}" data-action="toggle-note-tag" data-id="${t.id}" aria-label="${esc(t.name)}" aria-pressed="${n.tags.includes(t.id)}">${esc(t.label||t.name)}</button>`).join("");
 }
 function editTag(id = null) {
   const backToManage = dialogContext?.manage ?? true;
@@ -409,10 +490,37 @@ async function handleAction(event) {
   const action = button.dataset.action,
     id = button.dataset.id;
   if (action === "row-order" && Date.now() < ignoreGripClickUntil) return;
+  if (["filter", "filter-all"].includes(action)) event.stopPropagation();
   document
     .querySelectorAll("details.menu[open]")
-    .forEach((d) => (d.open = false));
+    .forEach((d) => { if (!["filter", "filter-all"].includes(action)) d.open = false; });
   switch (action) {
+    case "context-pin":
+    case "context-delete":
+    case "context-copy":
+    case "context-earlier":
+    case "context-later": {
+      const n=book.notes.find(n=>n.id===contextNoteId);
+      if(!n) {dialog.close();break;}
+      if(action === "context-earlier" || action === "context-later") {
+        const ordered=sortNotes(book.notes,book.sort);
+        const group=ordered.filter(note=>note.pinned===n.pinned), index=group.findIndex(note=>note.id===n.id);
+        const target=group[index + (action === "context-earlier" ? -1 : 1)];
+        if(target) change(()=>{
+          const rest=ordered.filter(note=>note.id!==n.id), at=rest.findIndex(note=>note.id===target.id);
+          rest.splice(at + (action === "context-later" ? 1 : 0),0,n);
+          rest.forEach((note,i)=>note.overviewOrder=i);
+          book.sort="manual";
+        }, {message:"Notes reordered"});
+      } else if(action === "context-copy") {
+        try { await navigator.clipboard.writeText(plainText(n)); notify("Copied"); }
+        catch { notify("Clipboard unavailable. Open the note and select its text to copy."); }
+      } else change(()=>{
+        if(action === "context-pin") n.pinned=!n.pinned;
+        else book.notes=book.notes.filter(note=>note.id!==n.id);
+      },{message:action === "context-pin" ? n.pinned ? "Note unpinned" : "Note pinned" : `Deleted ${heading(n)}`});
+      dialog.close(); break;
+    }
     case "fullscreen":
       await toggleFullscreen();
       break;
@@ -424,7 +532,22 @@ async function handleAction(event) {
       dialog.close();
       create(true);
       break;
+    case "select-notes":
+      selecting=true; selectionNotice=false; selectedNotes.clear(); renderAll();
+      break;
+    case "selection-done":
+      selecting=false; selectedNotes.clear(); renderAll();
+      break;
+    case "selection-tag-add":
+    case "selection-tag-remove":
+      change(()=>book.notes.filter(n=>selectedNotes.has(n.id)).forEach(n=>{
+        n.tags=action === "selection-tag-add" ? [...new Set([...n.tags,id])] : n.tags.filter(t=>t!==id);
+      }));
+      selectionNotice=false; renderGrid();
+      break;
     case "open":
+      if (dialog.open) break;
+      if(selecting) {if(selectedNotes.has(id))selectedNotes.delete(id);else selectedNotes.add(id);renderGrid();break;}
       go(id);
       break;
     case "back":
@@ -433,6 +556,29 @@ async function handleAction(event) {
     case "undo":
       undo();
       break;
+    case "redo":
+      redo();
+      break;
+    case "switch-blank":
+      if (hasContent(current())) break;
+      editNote(n => { n.list = !n.list; n.kind = "plain"; n.items = n.list ? [newItem()] : []; });
+      (current().list ? $(".row-text") : $(".note-body"))?.focus();
+      break;
+    case "toggle-note-tag":
+      editNote(n => n.tags = n.tags.includes(id) ? n.tags.filter(t=>t!==id) : [...n.tags,id]);
+      $(".note-tag-tokens").innerHTML=noteTagTokens(current());
+      break;
+    case "add-loose-tag": {
+      const name=noteTagQuery.trim();
+      if (!name) break;
+      change(()=>{
+        let t=book.tags.find(t=>t.name.toLocaleLowerCase()===name.toLocaleLowerCase());
+        if(!t) {t={id:crypto.randomUUID(),name,label:name,color:palette[book.tags.length%palette.length]};book.tags.push(t);}
+        if(!current().tags.includes(t.id))current().tags.push(t.id);
+      });
+      noteTagQuery=""; tagsDialog(); $("#note-tag-search").focus();
+      break;
+    }
     case "clear-search":
       query = "";
       $("#search").value = "";
@@ -441,16 +587,23 @@ async function handleAction(event) {
       $("#search").focus();
       break;
     case "filter-all":
-      filters = [];
-      $(".tags").innerHTML = tabs();
+    case "filter":
+      clearSelection();
+      filters = action === "filter-all" ? [] : filters.includes(id) ? filters.filter(x=>x!==id) : [...filters,id];
+      $("#filter-items").innerHTML = filterItems();
+      $(".filter-menu summary").textContent = filters.length ? `Filter · ${filters.length}` : "Filter";
+      $(".filter-menu summary").classList.toggle("active", !!filters.length);
       renderGrid();
       break;
-    case "filter":
-      filters = filters.includes(id)
-        ? filters.filter((x) => x !== id)
-        : [...filters, id];
-      $(".tags").innerHTML = tabs();
-      renderGrid();
+    case "sort-overview":
+      book.sort = button.dataset.sort;
+      persist(); renderAll();
+      break;
+    case "storage-theme":
+      themeFilter = themeFilter === button.dataset.theme ? null : button.dataset.theme || null;
+      $(".storage-themes").outerHTML = storageFilters(current());
+      $(".list-rows").innerHTML = renderRows(current());
+      document.querySelectorAll("textarea").forEach(resize);
       break;
     case "pin":
       editNote((n) => (n.pinned = !n.pinned));
@@ -523,11 +676,13 @@ async function handleAction(event) {
     case "sort-number":
       editNote(
         (n) => {
-          n.items.sort(
-            (a, b) =>
-              (Number(a.text.match(/\d+/)?.[0]) || 0) -
-              (Number(b.text.match(/\d+/)?.[0]) || 0),
-          );
+          let start=0;
+          for(let index=0; index<=n.items.length; index++) {
+            if(index===n.items.length || n.items[index].section) {
+              const chunk=n.items.slice(start,index).sort((a,b)=>(Number(a.text.match(/^\s*(\d+)/)?.[1]) || 0)-(Number(b.text.match(/^\s*(\d+)/)?.[1]) || 0));
+              n.items.splice(start,chunk.length,...chunk); start=index+1;
+            }
+          }
         },
         { message: "Sorted by box number" },
       );
@@ -545,6 +700,7 @@ async function handleAction(event) {
       tagsDialog(true);
       break;
     case "note-tags":
+      noteTagQuery = "";
       tagsDialog(false);
       break;
     case "new-tag":
@@ -666,15 +822,29 @@ function reorder(id, direction) {
 app.addEventListener("click", handleAction);
 dialog.addEventListener("click", handleAction);
 $("#toast").addEventListener("click", handleAction);
+function noteContext(id) {
+  const n=book.notes.find(n=>n.id===id);
+  if(!n || selecting) return;
+  contextNoteId=id;
+  const group=sortNotes(book.notes,book.sort).filter(note=>note.pinned===n.pinned);
+  const index=group.findIndex(note=>note.id===n.id);
+  showDialog("Note options", `<button class="settings-row" data-action="context-pin">${n.pinned?"Unpin":"Pin"}</button><button class="settings-row" data-action="context-copy">Copy</button><button class="settings-row danger" data-action="context-delete">Delete</button>${index>0?'<button class="settings-row" data-action="context-earlier">Move earlier</button>':""}${index<group.length-1?'<button class="settings-row" data-action="context-later">Move later</button>':""}`);
+}
 app.addEventListener("contextmenu", (e) => {
   const tile = e.target.closest(".tile");
   if (!tile) return;
-  e.preventDefault();
-  const n = book.notes.find((n) => n.id === tile.dataset.id);
-  change(() => (n.pinned = !n.pinned), {
-    message: n.pinned ? "Note unpinned" : "Note pinned",
-  });
+  e.preventDefault(); noteContext(tile.dataset.id);
 });
+let tileHold;
+app.addEventListener("pointerdown", e=>{
+  const tile=e.target.closest(".tile");
+  if(!tile || e.pointerType==='mouse')return;
+  const x=e.clientX,y=e.clientY;
+  tileHold={x,y,timer:setTimeout(()=>{tileHold=null; noteContext(tile.dataset.id);},600)};
+});
+app.addEventListener("pointermove",e=>{ if(tileHold && Math.hypot(e.clientX-tileHold.x,e.clientY-tileHold.y)>8){clearTimeout(tileHold.timer);tileHold=null;} });
+for(const type of ['pointerup','pointercancel']) app.addEventListener(type,()=>{if(tileHold)clearTimeout(tileHold.timer);tileHold=null;});
+
 document.addEventListener("click", (e) => {
   document.querySelectorAll("details.menu[open]").forEach((d) => {
     if (!d.contains(e.target)) d.open = false;
@@ -684,8 +854,14 @@ app.addEventListener("input", (e) => {
   const field = e.target.dataset.field;
   if (e.target.id === "search") {
     query = e.target.value;
+    clearSelection();
     $('.search [data-action="clear-search"]').hidden = !query;
     renderGrid();
+    return;
+  }
+  if (e.target.id === "filter-search") {
+    filterQuery = e.target.value;
+    $("#filter-items").innerHTML = filterItems();
     return;
   }
   if (e.target.id === "list-search") {
@@ -694,22 +870,25 @@ app.addEventListener("input", (e) => {
     document.querySelectorAll(".row-text").forEach(resize);
     return;
   }
-  if (!["title", "body", "row"].includes(field)) return;
+  if (!["title", "body", "row", "box-label", "box-contents"].includes(field)) return;
   const value = e.target.value,
     id = e.target.dataset.id;
   editNote(
     (n) => {
-      if (field === "row") n.items.find((r) => r.id === id).text = value;
+      if (field === "box-label" || field === "box-contents") {
+        const row=n.items.find(r=>r.id===id);
+        const label=$(`[data-field="box-label"][data-id="${id}"]`).value;
+        const contents=$(`[data-field="box-contents"][data-id="${id}"]`).value;
+        row.text = `${label} - ${contents}`;
+        $(`[data-row="${id}"] .box-theme`).textContent = storageTheme(row.text);
+      } else if (field === "row") n.items.find((r) => r.id === id).text = value;
       else n[field] = value;
     },
     { group: `${openId}:${field}:${id || ""}`, render: false },
   );
   resize(e.target);
   renderGrid();
-  const n = current();
-  $(".footer-meta").lastElementChild.textContent = n.list
-    ? `${n.items.filter((r) => !r.section && r.checked).length}/${n.items.filter((r) => !r.section).length}`
-    : `${n.body.trim() ? n.body.trim().split(/\s+/u).length : 0} words`;
+
 });
 app.addEventListener("change", (e) => {
   if (e.target.dataset.field === "checked") {
@@ -772,7 +951,19 @@ dialog.addEventListener("submit", (e) => {
   });
   tagsDialog(ctx.manage);
 });
-dialog.addEventListener("input", (e) => e.target.setCustomValidity?.(""));
+dialog.addEventListener("input", (e) => {
+  e.target.setCustomValidity?.("");
+  if(e.target.id === "note-tag-search") {
+    noteTagQuery=e.target.value;
+    $(".note-tag-tokens").innerHTML=noteTagTokens(current());
+    $('[data-action="add-loose-tag"]').disabled=!noteTagQuery.trim();
+  }
+});
+dialog.addEventListener("keydown", e => {
+  if(e.target.id === "note-tag-search" && e.key === "Enter" && !e.isComposing) {
+    e.preventDefault(); $('[data-action="add-loose-tag"]').click();
+  }
+});
 dialog.addEventListener("click", (e) => {
   if (e.target === dialog) {
     const r = dialog.getBoundingClientRect();
@@ -788,9 +979,12 @@ dialog.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   const typing = e.target.matches("input,textarea,[contenteditable=true]");
   if (dialog.open) return;
+  if(e.target.matches('.tile') && ((e.shiftKey && e.key==='F10') || e.key==='ContextMenu')) {
+    e.preventDefault(); noteContext(e.target.dataset.id); return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
-    if (openId && matchMedia("(max-width:959px)").matches) go(null);
+    if (openId) go(null);
     $("#search").focus();
     return;
   }
@@ -806,32 +1000,34 @@ document.addEventListener("keydown", (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) {
     e.preventDefault();
-    undo();
+    if(e.shiftKey) redo(); else undo();
     return;
   }
   if (e.key === "Escape") {
     if (document.fullscreenElement || Date.now() - fullscreenExitAt < 500) return;
     if ($("details[open]")) $("details[open]").open = false;
+    else if(selecting) {selecting=false;selectedNotes.clear();renderAll();}
     else if (openId) go(null);
   }
-  if (e.target.dataset.field === "row") {
+  if(e.target.dataset.field === "box-label" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $(`[data-field="box-contents"][data-id="${e.target.dataset.id}"]`)?.focus();
+    return;
+  }
+  if(e.target.dataset.field === "box-label" && e.key === "Backspace" && e.target.selectionStart === 0 && e.target.selectionEnd === 0 && !e.isComposing) {
+    if(mergeRow(e.target)) e.preventDefault();
+  }
+  if (["row", "box-contents"].includes(e.target.dataset.field)) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      addRow(false, e.target.dataset.id);
+      splitRow(e.target);
     }
     if (e.altKey && ["ArrowUp", "ArrowDown"].includes(e.key)) {
       e.preventDefault();
       reorder(e.target.dataset.id, e.key === "ArrowUp" ? -1 : 1);
     }
-    if (e.key === "Backspace" && !e.target.value) {
-      e.preventDefault();
-      const items = current().items,
-        index = items.findIndex((r) => r.id === e.target.dataset.id),
-        previous = items[index - 1];
-      editNote(
-        (n) => (n.items = n.items.filter((r) => r.id !== e.target.dataset.id)),
-      );
-      if (previous) focusRow(previous.id);
+    if (e.target.dataset.field === "row" && e.key === "Backspace" && e.target.selectionStart === 0 && e.target.selectionEnd === 0 && !e.isComposing) {
+      if(mergeRow(e.target)) e.preventDefault();
     }
   }
   if (

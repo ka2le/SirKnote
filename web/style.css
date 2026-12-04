@@ -602,25 +602,11 @@ a {
 .photo:focus-visible {
   outline-offset: 4px;
 }
-.editor .bottom-undo {
-  position: absolute;
-  bottom: 22px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--pine);
-  border: 1px solid var(--line);
-  padding: 10px 16px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-shadow: 0 4px 24px #0006;
-  color: var(--mint);
-}
-.bottom-undo svg {
-  width: 17px;
-  height: 17px;
-}
+.editor { position: relative; }
+.editor .bottom-undo { position: absolute; bottom: calc(20px + env(safe-area-inset-bottom)); right: 18px; display:flex; background:var(--panel); border:1px solid var(--line); border-radius:4px; color:var(--mint); }
+.bottom-undo .tool { color:var(--mint); }
+.blank-switch { position:absolute; top:216px; left:calc(50% - 24px); }
+.blank-switch .tool { color:var(--faint); }
 .is-open .sidebar {
   display: none;
 }
@@ -949,141 +935,10 @@ dialog p {
     opacity: 0.5;
   }
 }
+/* Keep Android's overview → editor navigation at every window size. */
 @media (min-width: 960px) {
-  #app {
-    max-width: 1800px;
-    margin: auto;
-  }
-  .sidebar {
-    width: 430px;
-    flex: none;
-    border-right: 1px solid var(--line);
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    color: var(--muted);
-    padding: 26px 20px 10px;
-    font-size: 0.8125rem;
-    letter-spacing: 0.03em;
-  }
-  .brand svg {
-    width: 24px;
-    height: 14px;
-    color: var(--mint);
-  }
-  .brand span {
-    font-weight: 500;
-  }
-  .topbar {
-    padding-top: 0;
-    min-height: 62px;
-  }
-  .overview-count {
-    display: inline;
-    font-size: 0.75rem;
-    font-family: Plex, monospace;
-    color: var(--faint);
-    font-weight: 400;
-    margin-left: 10px;
-    letter-spacing: 0;
-  }
-  .editor {
-    position: relative;
-    display: flex !important;
-    max-width: 100%;
-    min-width: 0;
-  }
-  .editor-placeholder {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-    gap: 18px;
-    color: var(--faint);
-  }
-  .editor-placeholder svg {
-    width: 46px;
-    height: 26px;
-    color: var(--line);
-  }
-  .editor-placeholder p {
-    font-size: 0.9375rem;
-    margin: 0;
-  }
-  .editor-placeholder .hints {
-    display: flex;
-    gap: 18px;
-    margin-top: 6px;
-    font-size: 0.8125rem;
-    color: var(--faint);
-  }
-  .is-open .sidebar {
-    display: flex;
-  }
-  .editor-toolbar {
-    padding: 12px 16px 0;
-    min-height: 76px;
-  }
-  .editor-heading {
-    padding: 12px 42px 0;
-  }
-  .note-title {
-    font-size: 1.5rem;
-    line-height: 32px;
-  }
-  .note-body {
-    margin: 14px 42px 0;
-    width: calc(100% - 84px);
-    min-height: calc(100dvh - 240px);
-  }
-  .editor-scroll {
-    max-width: 960px;
-    width: 100%;
-    margin: 0 auto;
-  }
-  .list-rows {
-    padding: 14px 22px 0;
-  }
-  .photos {
-    padding-left: 42px;
-  }
-  .footer-meta {
-    padding-left: 42px;
-    padding-right: 42px;
-  }
-  .list-search {
-    margin-left: 42px;
-    margin-right: 42px;
-  }
-  .meta-edit {
-    min-height: 40px;
-  }
-  .creation {
-    bottom: 28px;
-    right: 22px;
-  }
-  .editor .bottom-undo {
-    bottom: 28px;
-  }
-  .completed-label {
-    padding-left: 18px;
-  }
-  .storage .list-row:not(.section) {
-    margin-left: 6px;
-    margin-right: 6px;
-  }
-}
-@media (min-width: 1440px) {
-  .sidebar {
-    width: 510px;
-  }
-  .editor-toolbar {
-    padding-left: 24px;
-    padding-right: 24px;
-  }
+  .note-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .editor-scroll { width: 100%; max-width: 960px; margin-inline: auto; }
 }
 @media (max-width: 360px) {
   .topbar {
@@ -1122,3 +977,60 @@ dialog p {
 .fullscreen-menu .menu-panel { width: min(280px, calc(100vw - 32px)); }
 .fullscreen-help, .fullscreen-unavailable { margin: 8px 12px 12px; font-size: .85rem; line-height: 1.5; color: var(--muted); }
 .fullscreen-unavailable { color: var(--ink); }
+
+/* Native SearchTags, EditMetadataTool and storage ledger contracts. */
+.overview-search { margin: 0; padding: 0 8px 0 20px; gap: 0; }
+.overview-search > input { width: 0; min-width: 20px; }
+.text-tool { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 48px; padding: 0 8px; color: var(--muted); font-size: .90625rem; cursor: pointer; white-space: nowrap; }
+.text-tool.active { color: var(--mint); }
+.filter-menu .menu-panel { width: min(280px, calc(100vw - 24px)); }
+.filter-menu .menu-panel input[type="search"] { height: 48px; width: calc(100% - 32px); margin-inline: 16px; }
+.filter-heading { padding: 12px 16px 4px; text-transform: uppercase; }
+.filter-choice { display: flex; width: 100%; gap: 12px; align-items: center; text-align: left; }
+.filter-choice > span:first-child { flex: 1; }
+.filter-choice input { pointer-events: none; }
+.filter-count { color: var(--muted); }
+.title-line { display: flex; align-items: center; gap: 8px; }
+.title-line .note-title { flex: 1; width: 0; }
+.meta-edit { margin-top: 6px; min-height: 28px; padding-block: 6px; }
+.meta-edit svg { width: 13px; height: 13px; }
+.meta-edit .tag-label { font-size: .71875rem; }
+.list-row:not(.section) { border-bottom: 1px solid var(--rule); }
+.storage .list-row:not(.section) { margin: 3px 12px; border: 0; padding-bottom: 10px; }
+.storage .list-row:not(.section):not(.box-row) { background: var(--row-bg, transparent); }
+.storage .box-row { background: var(--panel); }
+.box-number { width: 52px; flex: none; color: var(--mint); font: 1.3125rem/27px Plex, monospace; padding: 12px 6px 0 0; overflow: hidden; }
+.box-content { flex: 1; min-width: 0; padding-right: 8px; }
+.box-content .row-text { font-size: .96875rem; line-height: 22px; min-height: 0; }
+.box-theme { display: block; padding-top: 7px; text-transform: uppercase; overflow-wrap: anywhere; }
+.checked .box-number { color: var(--faint); }
+.storage-themes { border-bottom: 1px solid var(--line); }
+.no-boxes { padding-inline: 20px; }
+
+.selection-controls {display:flex;align-items:center;padding:0 4px 0 20px;gap:8px;flex-wrap:wrap;font-size:.90625rem;border-bottom:1px solid var(--line);}
+.selection-controls > span {flex:1;}
+.selection-controls > small {width:100%;padding-bottom:8px;color:var(--muted);}
+.selection-tag {display:flex;gap:12px;align-items:center;padding:6px 12px;min-height:44px;font-size:.90625rem;}
+.selection-tag > span {flex:1;}
+.selection-tag button {min-height:40px;color:var(--mint);}
+.tile.selecting-selected {outline:1px solid var(--mint);outline-offset:-1px;}
+.selection-tick {font-size:20px;line-height:24px;color:var(--mint);}
+
+.box-number.long { font-size: .8125rem; line-height:17px; }
+
+/* Android NoteEditor uses contextual bottom sheets and active-row tools. */
+dialog.bottom-sheet { inset:auto 0 0; margin:0 auto; width:100%; max-width:640px; max-height:85dvh; border-radius:20px 20px 0 0; padding-top:20px; }
+dialog.bottom-sheet::before { content:""; position:absolute; width:32px; height:4px; border-radius:2px; background:var(--line); top:10px; left:calc(50% - 16px); }
+.loose-tag-entry {display:flex;align-items:center;margin-bottom:12px;border-bottom:1px solid var(--line);}
+.loose-tag-entry input {flex:1;width:0;min-height:48px;}
+.note-tag-tokens {display:flex;gap:8px;flex-wrap:wrap;}
+.note-tag-token {min-height:38px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:4px;color:var(--accent);font-size:.875rem;}
+.note-tag-token[aria-pressed="true"] {background:color-mix(in srgb,var(--accent) 15%,transparent);border-color:var(--accent);}
+.tile-content {flex:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;font-size:.90625rem;line-height:20px;color:var(--ink);white-space:pre-line;overflow-wrap:anywhere;}
+.preview { -webkit-line-clamp:4; }
+.preview.list-preview { -webkit-line-clamp:3; }
+.row-settings,.row-remove {visibility:hidden;opacity:0;}
+.list-row:focus-within .row-settings,.list-row:focus-within .row-remove {visibility:visible;opacity:1;}
+.list-row:hover .row-remove {opacity:0;}
+.list-row:focus-within:hover .row-remove {opacity:1;}
+@media (hover:none) { .list-row .row-remove {opacity:0;} .list-row:focus-within .row-remove {opacity:1;} }
