@@ -52,6 +52,8 @@ let saveTimer,
   saving = Promise.resolve(),
   saveFailed = false,
   toastTimer;
+let renderedNoteId = null;
+const editorScrolls = new Map();
 let overviewScroll = 0,
   drag = null,
   dialogContext = null,
@@ -218,7 +220,7 @@ function setHash() {
   );
 }
 function go(id, focus = false) {
-  overviewScroll = $(".notes-scroll")?.scrollTop || overviewScroll;
+  overviewScroll = $(".notes-scroll")?.scrollTop ?? overviewScroll;
   // Android NotesController.open keeps history only for the note being opened.
   if (id && id !== openId) {
     undoStack = undoStack.filter(step => step.openId === id);
@@ -305,6 +307,8 @@ function storageFilters(n) {
   return `<nav class="tags storage-themes" aria-label="Box themes"><button class="tag-tab ${!themeFilter?"active":""}" data-action="storage-theme" aria-pressed="${!themeFilter}">All</button>${themes.map(t=>`<button class="tag-tab ${themeFilter===t?"active":""}" data-action="storage-theme" data-theme="${esc(t)}" aria-pressed="${themeFilter===t}">${esc(t)}</button>`).join("")}</nav>`;
 }
 function renderAll() {
+  if (renderedNoteId && $(".editor-scroll")) editorScrolls.set(renderedNoteId, $(".editor-scroll").scrollTop);
+  else if ($(".notes-scroll")) overviewScroll = $(".notes-scroll").scrollTop;
   if (openId && !current()) openId = null;
   app.className = openId ? "is-open" : "is-closed";
   app.setAttribute("aria-busy", "false");
@@ -322,6 +326,8 @@ function renderAll() {
   status();
   $(".notes-scroll").scrollTop = overviewScroll;
   document.querySelectorAll("textarea").forEach(resize);
+  if (openId) $(".editor-scroll").scrollTop = editorScrolls.get(openId) || 0;
+  renderedNoteId = openId;
 }
 function editor(n) {
   return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${!n.list ? tool("image", "Attach images", "photos") : n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : ""}<span class="space"></span>${!n.list ? tool("copy", "Copy note", "copy") : ""}
