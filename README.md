@@ -1,6 +1,6 @@
 # Sir Knote
 
-The notes-only website version of the Sir Knote Android app. No AI integration. The mobile interface uses the original night-green palette, Instrument Sans and IBM Plex Mono fonts, custom stationery icons, two-column overview, and ruled note editor. Desktop uses the same components with notes and editor side by side.
+The notes-only website version of the Sir Knote Android app. No AI integration. The mobile interface uses the original night-green palette, Instrument Sans and IBM Plex Mono fonts, custom stationery icons, two-column overview, and ruled note editor. Desktop preserves the overview-to-editor navigation, with a wider overview grid and readable editor width.
 
 ## Use
 
@@ -12,7 +12,14 @@ The service worker caches the app after a successful online visit, so it can reo
 
 ## Fullscreen
 
-Open Fullscreen options (the corner icon) in the overview or note toolbar, then choose Enter fullscreen. The menu includes touch and keyboard instructions. Use Exit fullscreen or Esc to leave. Controls follow the browser's real fullscreen state; unsupported browsers show an explanation. Resizing or rotating keeps the current draft. New notes and lists inherit the active tag filters.
+Open Notes options or Note options (the existing dots menu), then choose Fullscreen. The same item becomes Exit fullscreen while active; Escape/browser exit updates its state. Keyboard users can focus the options menu, press Enter, then Tab to the named action. Unsupported browsers show an explanation in that menu. Resizing and fullscreen retain the draft without rebuilding the editor. New notes and lists inherit the active tag filters.
+
+## Android matching and reusable references
+
+The active Android app in `E:/Codex/AIChat` is the visual and interaction authority. Search, filter/sort menus, visible-note selection and tagging, contextual note actions, title editing, metadata sheets, storage box cards, section/list editing and Undo follow its working patterns within the notes-only web scope. Touch holds, right click or Shift+F10 open a note's context menu. Move earlier/later provides accessible manual ordering.
+
+See [parity evidence](PARITY.md) and the durable local [reference index](<E:/Codex/App UI Reference/sir-knote/README.md>) for native originals, web comparisons, provenance and reproduction steps. Future portfolio work should use that index; these changes do not publish or edit a portfolio.
+
 
 ## Google Keep
 

@@ -60,13 +60,13 @@ let overviewScroll = 0,
   pendingPhotoNote = null;
 let ignoreGripClickUntil = 0;
 const current = () => book.notes.find((n) => n.id === openId);
-const date = (stamp) =>
-  new Date(stamp).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+const date = (stamp) => {
+  const then = new Date(stamp), now = new Date();
+  if (then.toDateString() === now.toDateString()) return `${String(then.getHours()).padStart(2,"0")}:${String(then.getMinutes()).padStart(2,"0")}`;
+  return then.toLocaleDateString("en-GB", {day:"numeric",month:"short", ...(then.getFullYear() !== now.getFullYear() ? {year:"numeric"} : {})});
+};
 const tagLabel = (t) =>
-  `<span class="tag-label" style="--accent:${t.color}">${esc(t.label || t.name)}</span>`;
+  `<span class="tag-label" style="--accent:${t.color}"><span class="tag-square" aria-hidden="true"></span>${esc(t.label || t.name)}</span>`;
 
 // Update controls in place: fullscreen/window changes must not rebuild draft fields.
 let fullscreenExitAt = 0;
@@ -216,7 +216,33 @@ const dialogSnapshots = new Map(), selectionSnapshots = new Map();
 let activeSelectionToken = null;
 const navigation = () => history.state?.[navigationKey];
 const pageURL = id => location.pathname + location.search + (id ? "#" + encodeURIComponent(id) : "");
-const pageState = (id, overlay = null, selection = null) => ({ [navigationKey]: { note: id, overlay, selection } });
+const pageState = (id, overlay = null, selection = null, menu = null) => ({ [navigationKey]: { note: id, overlay, selection, menu } });
+function closeMenuElements() {
+  document.querySelectorAll("details.menu[open]").forEach(menu => menu.open = false);
+}
+function dismissMenus() {
+  closeMenuElements();
+  if (navigation()?.menu && !closingDialogHistory) {
+    closingDialogHistory = true;
+    history.back();
+  }
+}
+function openMenu(menu) {
+  const state = navigation(), label = menu.querySelector("summary").getAttribute("aria-label");
+  closeMenuElements();
+  menu.open = true;
+  const next = pageState(openId, null, state?.selection, { token: crypto.randomUUID(), label });
+  if (state?.menu) history.replaceState(next, "", pageURL(openId));
+  else history.pushState(next, "", pageURL(openId));
+}
+// Details stay real keyboard/touch controls; their transient history never rebuilds an editor.
+document.addEventListener("click", e => {
+  const summary = e.target.closest("details.menu > summary");
+  if (!summary) return;
+  e.preventDefault();
+  if (summary.parentElement.open) dismissMenus();
+  else openMenu(summary.parentElement);
+}, true);
 function hashNote() {
   let id;
   try { id = decodeURIComponent(location.hash.slice(1)); } catch { return null; }
@@ -236,7 +262,9 @@ function dismissDialog() {
 function beginSelection() {
   selecting = true; selectionNotice = false; selectedNotes.clear();
   activeSelectionToken = crypto.randomUUID();
-  history.pushState(pageState(openId, null, activeSelectionToken), "", pageURL(openId));
+  const state = pageState(openId, null, activeSelectionToken);
+  if (navigation()?.menu) history.replaceState(state, "", pageURL(openId));
+  else history.pushState(state, "", pageURL(openId));
   renderAll();
 }
 function dismissSelection(render = true) {
@@ -249,9 +277,10 @@ function dismissSelection(render = true) {
   if (render) renderAll();
 }
 function setHash() {
-  if (navigation()?.overlay || navigation()?.selection || closingDialogHistory) {
+  if (navigation()?.overlay || navigation()?.selection || navigation()?.menu || closingDialogHistory) {
     pendingPage = { id: openId };
     if (navigation()?.overlay) dismissDialog();
+    else if (navigation()?.menu) dismissMenus();
     else if (navigation()?.selection) dismissSelection(false);
     return;
   }
@@ -297,6 +326,11 @@ function restoreNavigation() {
   if (!state) history.replaceState(pageState(id), "", pageURL(id));
   if (id !== openId) go(id, false, true);
   else if (selectionChanged) renderAll();
+  closeMenuElements();
+  if (state?.menu) {
+    const menu = [...document.querySelectorAll("details.menu")].find(menu => menu.querySelector("summary").getAttribute("aria-label") === state.menu.label);
+    if (menu) menu.open = true;
+  }
 }
 function go(id, focus = false, fromHistory = false) {
   overviewScroll = $(".notes-scroll")?.scrollTop ?? overviewScroll;
@@ -331,7 +365,7 @@ function tile(n) {
         .join("  ·  ")
     : n.body.trim();
   return `<button type="button" class="tile${selecting && selectedNotes.has(n.id) ? " selecting-selected" : ""}${n.color ? " colored" : ""}${openId === n.id ? " selected" : ""}" ${n.color ? `style="--accent:${n.color}"` : ""} data-action="open" data-id="${n.id}" aria-label="${selecting ? "Select" : "Open"} ${esc(heading(n))}" ${selecting ? `role="checkbox" aria-checked="${selectedNotes.has(n.id)}"` : ""} ${openId === n.id ? 'aria-current="true"' : ""}>
-    <span class="tile-head"><span class="${n.title.trim() ? "tile-title" : "tile-content"}">${esc(n.title.trim() || preview)}</span>${selecting ? `<span class="selection-tick">${selectedNotes.has(n.id) ? "☑" : "☐"}</span>` : ""}${n.pinned ? icon("pin") : ""}</span>
+    <span class="tile-head"><span class="${n.title.trim() ? "tile-title" : `tile-content${n.list ? " list-content" : ""}`}">${esc(n.title.trim() || preview)}</span>${selecting ? `<span class="selection-tick" aria-hidden="true"><span class="ledger-tick${selectedNotes.has(n.id) ? " checked" : ""}">${selectedNotes.has(n.id) ? icon("check") : ""}</span></span>` : ""}${n.pinned ? icon("pin") : ""}</span>
     ${n.title.trim() && preview ? `<span class="preview${n.list ? " list-preview" : ""}">${esc(preview)}</span>` : ""}
     ${
       n.photos.length
@@ -397,7 +431,7 @@ function renderAll() {
     ${searchControls()}
     <div class="selection-controls" ${selecting?"":"hidden"}>${selectionControls()}</div>
     <div class="notes-scroll" id="workspace" tabindex="-1"></div>
-    <div class="creation" aria-label="Create">${tool("note", "New note", "new-note")}${tool("list", "New list", "new-list")}</div>
+    <div class="creation" aria-label="Create" ${selecting ? "hidden" : ""}>${tool("note", "New note", "new-note")}${tool("list", "New list", "new-list")}</div>
   </section>
   <section class="editor" aria-label="${current() ? "Note editor" : "Open a note"}">${current() ? editor(current()) : `<div class="editor-placeholder">${icon("bowtie")}<p>A place for your next thought.</p><div class="hints"><span><span class="kbd">Alt N</span> New note</span><span><span class="kbd">Alt L</span> New list</span></div></div>`}</section>`;
   renderGrid();
@@ -419,7 +453,7 @@ function editor(n) {
           .filter((t) => n.tags.includes(t.id))
           .map(tagLabel)
           .join("")}${n.pinned ? icon("pin") : ""}</button></div>
-      ${n.list ? `${n.kind === "storage" ? `<div class="search list-search"><input type="search" id="list-search" aria-label="Search boxes" placeholder="Search boxes" value="${esc(listQuery)}"></div>${storageFilters(n)}` : ""}<div class="list-rows">${renderRows(n)}</div>` : `<textarea class="note-body" aria-label="Write" placeholder="Write…" data-field="body" spellcheck="true">${esc(n.body)}</textarea>`}
+      ${n.list ? `${n.kind === "storage" ? `<div class="search list-search">${icon("search")}<input type="search" id="list-search" aria-label="Search boxes" placeholder="Search boxes" value="${esc(listQuery)}"><span class="box-summary mono" ${listQuery ? "hidden" : ""}>${n.items.filter(r=>!r.section && storageBox(r.text)).length} boxes · ${n.items.filter(r=>!r.section && storageBox(r.text)?.contents.toUpperCase().includes("MER PLATS")).length} with room</span></div>${storageFilters(n)}` : ""}<div class="list-rows">${renderRows(n)}</div>` : `<textarea class="note-body" aria-label="Write" placeholder="Write…" data-field="body" spellcheck="true">${esc(n.body)}</textarea>`}
       <div class="photos">${n.photos.map((p) => `<button class="photo" type="button" data-action="photo" data-id="${p.id}" aria-label="View ${esc(p.name)}"><img src="${p.data}" alt="${esc(p.name)}" loading="lazy"></button>`).join("")}</div>
     </div><div class="blank-switch" ${hasContent(n) ? "hidden" : ""}>${tool(n.list ? "note" : "list", n.list ? "Switch to note" : "Switch to list", "switch-blank")}</div><div class="bottom-undo" aria-label="Edit history">${historyTools()}</div>`;
 }
@@ -504,24 +538,29 @@ function showDialog(title, html, context = null) {
   if (!dialog.open) {
     const token = crypto.randomUUID();
     activeDialogToken = token;
-    history.pushState(pageState(openId, token, navigation()?.selection), "", pageURL(openId));
+    const state = pageState(openId, token, navigation()?.selection);
+    if (navigation()?.menu) history.replaceState(state, "", pageURL(openId));
+    else history.pushState(state, "", pageURL(openId));
     if (dialogSnapshots.size > 20) dialogSnapshots.delete(dialogSnapshots.keys().next().value);
   }
   dialogContext = context;
-  dialog.classList.toggle("bottom-sheet", context?.type === "section" || context?.type === "tags" && !context.manage);
-  dialog.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${tool("close", "Close dialog", "close-dialog")}</div><div class="dialog-body">${html}</div>`;
+  dialog.classList.toggle("bottom-sheet", context?.type === "section" || context?.type === "settings" || context?.type === "tags" && !context.manage);
+  dialog.classList.toggle("settings-sheet", context?.type === "settings");
+  dialog.classList.toggle("section-sheet", context?.type === "section");
+  dialog.classList.toggle("metadata-sheet", context?.type === "tags" && !context.manage);
+  dialog.innerHTML = `${dialog.classList.contains("bottom-sheet") ? '<button type="button" class="sheet-handle" data-action="close-dialog" aria-label="Close dialog"></button>' : ""}<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${dialog.classList.contains("bottom-sheet") ? "" : tool("close", "Close dialog", "close-dialog")}</div><div class="dialog-body">${html}</div>`;
   if (!dialog.open) dialog.showModal();
   snapshotDialog();
 }
 const swatches = (color, action = "color") =>
-  `<div class="swatches" aria-label="Color"><button class="swatch none" type="button" aria-label="No color" aria-pressed="${!color}" data-action="${action}" data-color=""></button>${palette.map((c, i) => `<button class="swatch" type="button" style="--swatch:${c}" aria-label="${["Mint", "Amber", "Lilac", "Blue", "Teal", "Rose", "Peach", "Olive"][i]}" aria-pressed="${color === c}" data-action="${action}" data-color="${c}"></button>`).join("")}</div>`;
+  `<div class="swatches" aria-label="Color"><button class="swatch none" type="button" aria-label="No color" aria-pressed="${!color}" data-action="${action}" data-color=""><span class="swatch-frame">${icon("close")}</span></button>${palette.map((c, i) => `<button class="swatch" type="button" style="--swatch:${c}" aria-label="${["Mint", "Amber", "Lilac", "Blue", "Teal", "Rose", "Peach", "Olive"][i]}" aria-pressed="${color === c}" data-action="${action}" data-color="${c}"><span class="swatch-frame"><span class="swatch-fill"></span></span></button>`).join("")}</div>`;
 function tagsDialog(manage = false) {
   const n = manage ? null : current();
   showDialog(
-    manage ? "Tags" : "Tags & color",
+    manage ? "Tags" : "Color",
     `${
       n
-        ? `<span class="field-label">Color</span>${swatches(n.color)}${
+        ? `${swatches(n.color)}${
             n.list
               ? `<span class="field-label">List type</span><div class="kind-picker">${[
                   ["plain", "General"],
@@ -542,7 +581,7 @@ function tagsDialog(manage = false) {
   );
 }
 function noteTagTokens(n) {
-  return book.tags.filter(t => `${t.name} ${t.label}`.toLocaleLowerCase().includes(noteTagQuery.trim().toLocaleLowerCase())).map(t=>`<button type="button" class="note-tag-token" style="--accent:${t.color}" data-action="toggle-note-tag" data-id="${t.id}" aria-label="${esc(t.name)}" aria-pressed="${n.tags.includes(t.id)}">${esc(t.label||t.name)}</button>`).join("");
+  return book.tags.filter(t => `${t.name} ${t.label}`.toLocaleLowerCase().includes(noteTagQuery.trim().toLocaleLowerCase())).map(t=>`<button type="button" class="note-tag-token" style="--accent:${t.color}" data-action="toggle-note-tag" data-id="${t.id}" aria-label="${esc(t.name)}" aria-pressed="${n.tags.includes(t.id)}">${tagLabel(t)}</button>`).join("");
 }
 function editTag(id = null) {
   const backToManage = dialogContext?.manage ?? true;
@@ -561,7 +600,8 @@ function editTag(id = null) {
 function settings() {
   showDialog(
     "Settings",
-    `<div class="settings-row">${icon("note")}<span>Sir Knote</span><small>Notes for the web</small></div><button class="settings-row" data-action="manage-tags">${icon("tag")}<span>Tags</span></button><button class="settings-row" data-action="import">${icon("folder")}<span>Import backup</span></button><button class="settings-row" data-action="export">${icon("copy")}<span>Export backup</span></button><div class="settings-row">${icon("keep_sync")}<span>Google Keep</span><small>Deferred</small></div><button class="settings-row" data-action="shortcuts">${icon("list")}<span>Keyboard shortcuts</span></button><p class="subtle">Notes and photos are saved in this browser on this device. Export a backup before clearing browser data or moving to another device.</p><p class="subtle">No AI integration. No account required.</p><p class="subtle"><a href="./assets/instrument-sans-OFL-1.1.txt" target="_blank" rel="noopener">Instrument Sans license</a> · <a href="./assets/ibm-plex-mono-OFL-1.1.txt" target="_blank" rel="noopener">IBM Plex Mono license</a></p>`,
+    `<button class="settings-row" data-action="manage-tags">${icon("tag")}<span>Tags</span></button><button class="settings-row" data-action="import">${icon("folder")}<span>Import backup</span></button><button class="settings-row" data-action="export">${icon("copy")}<span>Export backup</span></button><div class="settings-row">${icon("keep_sync")}<span>Google Keep</span><small>Deferred</small></div><button class="settings-row" data-action="shortcuts">${icon("list")}<span>Keyboard shortcuts</span></button><p class="subtle">Notes and photos are saved in this browser on this device. Export a backup before clearing browser data or moving to another device.</p><p class="subtle"><a href="./assets/instrument-sans-OFL-1.1.txt" target="_blank" rel="noopener">Instrument Sans license</a> · <a href="./assets/ibm-plex-mono-OFL-1.1.txt" target="_blank" rel="noopener">IBM Plex Mono license</a></p>`,
+    { type: "settings" },
   );
 }
 function exportBook() {
@@ -583,10 +623,9 @@ async function handleAction(event) {
     id = button.dataset.id;
   if (action === "row-order" && Date.now() < ignoreGripClickUntil) return;
   if (["filter", "filter-all"].includes(action)) event.stopPropagation();
-  document
-    .querySelectorAll("details.menu[open]")
-    .forEach((d) => { if (!["filter", "filter-all"].includes(action)) d.open = false; });
-  switch (action) {
+  const keepMenu = ["filter", "filter-all"].includes(action), menuToken = navigation()?.menu?.token;
+  if (!keepMenu) closeMenuElements();
+  try { switch (action) {
     case "context-pin":
     case "context-delete":
     case "context-copy":
@@ -893,13 +932,15 @@ async function handleAction(event) {
       await flush();
       location.reload();
       break;
+  } } finally {
+    if (!keepMenu && menuToken && navigation()?.menu?.token === menuToken) dismissMenus();
   }
 }
 function sectionDialog(id) {
   const row = current().items.find((r) => r.id === id);
   showDialog(
     "Section",
-    `<span class="field-label">Color</span>${swatches(row.sectionColor, "section-color")}<label class="tag-choice"><input type="checkbox" data-field="color-below" ${row.colorBelow ? "checked" : ""}>Color rows below</label>`,
+    `${swatches(row.sectionColor, "section-color")}<label class="section-color-toggle"><span>Color rows below</span><input type="checkbox" role="switch" aria-label="Color rows below" data-field="color-below" ${row.colorBelow ? "checked" : ""}></label>`,
     { type: "section", id },
   );
 }
@@ -937,10 +978,9 @@ app.addEventListener("pointerdown", e=>{
 app.addEventListener("pointermove",e=>{ if(tileHold && Math.hypot(e.clientX-tileHold.x,e.clientY-tileHold.y)>8){clearTimeout(tileHold.timer);tileHold=null;} });
 for(const type of ['pointerup','pointercancel']) app.addEventListener(type,()=>{if(tileHold)clearTimeout(tileHold.timer);tileHold=null;});
 
-document.addEventListener("click", (e) => {
-  document.querySelectorAll("details.menu[open]").forEach((d) => {
-    if (!d.contains(e.target)) d.open = false;
-  });
+document.addEventListener("click", e => {
+  const open = [...document.querySelectorAll("details.menu[open]")];
+  if (navigation()?.menu && !open.some(menu => menu.contains(e.target))) dismissMenus();
 });
 app.addEventListener("input", (e) => {
   const field = e.target.dataset.field;
@@ -958,6 +998,7 @@ app.addEventListener("input", (e) => {
   }
   if (e.target.id === "list-search") {
     listQuery = e.target.value;
+    const summary=$(".box-summary"); if(summary) summary.hidden=!!listQuery;
     $(".list-rows").innerHTML = renderRows(current());
     document.querySelectorAll(".row-text").forEach(resize);
     return;
@@ -1104,7 +1145,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {
     if (document.fullscreenElement || Date.now() - fullscreenExitAt < 500) return;
-    if ($("details[open]")) $("details[open]").open = false;
+    if ($("details.menu[open]")) { e.preventDefault(); dismissMenus(); }
     else if(selecting) dismissSelection();
     else if (openId) go(null);
   }
@@ -1321,7 +1362,7 @@ async function start() {
       // A direct note link still needs an overview beneath it for Back.
       history.replaceState(pageState(null), "", pageURL(null));
       if (openId) history.pushState(pageState(openId), "", pageURL(openId));
-    } else if (navigation().overlay || navigation().selection) {
+    } else if (navigation().overlay || navigation().selection || navigation().menu) {
       closingDialogHistory = true;
       history.back();
     } else history.replaceState(pageState(openId), "", pageURL(openId));
@@ -1350,4 +1391,3 @@ if (navigator.locks) {
     },
   );
 } else start();
-

@@ -1,4 +1,4 @@
-const CACHE = `sir-knote-${self.registration.scope}-v5`;
+const CACHE = `sir-knote-${self.registration.scope}-v6`;
 const CACHE_PREFIX = `sir-knote-${self.registration.scope}-`;
 const ASSETS = [
   "./",
@@ -15,6 +15,7 @@ const ASSETS = [
   "./assets/instrument_sans_medium.ttf",
   "./assets/instrument_sans_semibold.ttf",
   "./assets/plex_mono_regular.ttf",
+  "./assets/plex_mono_medium.ttf",
 ];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
