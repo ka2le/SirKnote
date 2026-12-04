@@ -1,4 +1,4 @@
-const CACHE = `sir-knote-${self.registration.scope}-v4`;
+const CACHE = `sir-knote-${self.registration.scope}-v5`;
 const CACHE_PREFIX = `sir-knote-${self.registration.scope}-`;
 const ASSETS = [
   "./",

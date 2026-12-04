@@ -210,16 +210,95 @@ function refreshUndo() {
   const blankSwitch = $(".blank-switch");
   if (blankSwitch) blankSwitch.hidden = hasContent(current());
 }
-function setHash() {
-  history.replaceState(
-    null,
-    "",
-    location.pathname +
-      location.search +
-      (openId ? "#" + encodeURIComponent(openId) : ""),
-  );
+const navigationKey = "sirKnoteNavigation";
+let closingDialogHistory = false, pendingPage = null, activeDialogToken = null;
+const dialogSnapshots = new Map(), selectionSnapshots = new Map();
+let activeSelectionToken = null;
+const navigation = () => history.state?.[navigationKey];
+const pageURL = id => location.pathname + location.search + (id ? "#" + encodeURIComponent(id) : "");
+const pageState = (id, overlay = null, selection = null) => ({ [navigationKey]: { note: id, overlay, selection } });
+function hashNote() {
+  let id;
+  try { id = decodeURIComponent(location.hash.slice(1)); } catch { return null; }
+  return book.notes.some(n => n.id === id) ? id : null;
 }
-function go(id, focus = false) {
+function snapshotDialog() {
+  const token = activeDialogToken;
+  if (token) dialogSnapshots.set(token, { element: dialog.cloneNode(true), context: dialogContext });
+}
+function dismissDialog() {
+  if (dialog.open) { snapshotDialog(); dialog.close(); }
+  if (navigation()?.overlay && !closingDialogHistory) {
+    closingDialogHistory = true;
+    history.back();
+  }
+}
+function beginSelection() {
+  selecting = true; selectionNotice = false; selectedNotes.clear();
+  activeSelectionToken = crypto.randomUUID();
+  history.pushState(pageState(openId, null, activeSelectionToken), "", pageURL(openId));
+  renderAll();
+}
+function dismissSelection(render = true) {
+  if (activeSelectionToken) selectionSnapshots.set(activeSelectionToken, [...selectedNotes]);
+  selecting = false; selectedNotes.clear();
+  if (navigation()?.selection && !closingDialogHistory) {
+    closingDialogHistory = true;
+    history.back();
+  }
+  if (render) renderAll();
+}
+function setHash() {
+  if (navigation()?.overlay || navigation()?.selection || closingDialogHistory) {
+    pendingPage = { id: openId };
+    if (navigation()?.overlay) dismissDialog();
+    else if (navigation()?.selection) dismissSelection(false);
+    return;
+  }
+  const before = navigation()?.note;
+  if (before && !openId) history.back();
+  else if (!before && openId) history.pushState(pageState(openId), "", pageURL(openId));
+  else history.replaceState(pageState(openId), "", pageURL(openId));
+}
+function restoreNavigation() {
+  if (!book) return;
+  const queued = pendingPage;
+  if (closingDialogHistory) { closingDialogHistory = false; pendingPage = null; }
+  if (queued) {
+    openId = queued.id;
+    setHash();
+    return;
+  }
+  const state = navigation();
+  if (state?.overlay) {
+    const saved = dialogSnapshots.get(state.overlay);
+    if (saved) {
+      activeDialogToken = state.overlay;
+      dialogContext = saved.context;
+      dialog.className = saved.element.className;
+      dialog.replaceChildren(...saved.element.cloneNode(true).childNodes);
+      if (!dialog.open) dialog.showModal();
+      return;
+    }
+    // Dialogs are transient on reload; return to their underlying page entry.
+    closingDialogHistory = true;
+    history.back();
+    return;
+  }
+  if (dialog.open) { snapshotDialog(); dialog.close(); }
+  const selectionChanged = selecting !== !!state?.selection;
+  if (selectionChanged) {
+    if (selecting && activeSelectionToken) selectionSnapshots.set(activeSelectionToken, [...selectedNotes]);
+    selecting = !!state?.selection;
+    activeSelectionToken = state?.selection || null;
+    selectedNotes = new Set(selecting ? selectionSnapshots.get(activeSelectionToken) || [] : []);
+  }
+  const id = hashNote();
+  if (!state) history.replaceState(pageState(id), "", pageURL(id));
+  if (id !== openId) go(id, false, true);
+  else if (selectionChanged) renderAll();
+}
+function go(id, focus = false, fromHistory = false) {
   overviewScroll = $(".notes-scroll")?.scrollTop ?? overviewScroll;
   // Android NotesController.open keeps history only for the note being opened.
   if (id && id !== openId) {
@@ -230,7 +309,7 @@ function go(id, focus = false) {
   openId = id;
   listQuery = "";
   themeFilter = null;
-  setHash();
+  if (!fromHistory) setHash();
   renderAll();
   if (id && focus) {
     const field = current().list ? $(".row-text") : $(".note-body");
@@ -422,10 +501,17 @@ function mergeRow(field) {
   return true;
 }
 function showDialog(title, html, context = null) {
+  if (!dialog.open) {
+    const token = crypto.randomUUID();
+    activeDialogToken = token;
+    history.pushState(pageState(openId, token, navigation()?.selection), "", pageURL(openId));
+    if (dialogSnapshots.size > 20) dialogSnapshots.delete(dialogSnapshots.keys().next().value);
+  }
   dialogContext = context;
   dialog.classList.toggle("bottom-sheet", context?.type === "section" || context?.type === "tags" && !context.manage);
   dialog.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${tool("close", "Close dialog", "close-dialog")}</div><div class="dialog-body">${html}</div>`;
   if (!dialog.open) dialog.showModal();
+  snapshotDialog();
 }
 const swatches = (color, action = "color") =>
   `<div class="swatches" aria-label="Color"><button class="swatch none" type="button" aria-label="No color" aria-pressed="${!color}" data-action="${action}" data-color=""></button>${palette.map((c, i) => `<button class="swatch" type="button" style="--swatch:${c}" aria-label="${["Mint", "Amber", "Lilac", "Blue", "Teal", "Rose", "Peach", "Olive"][i]}" aria-pressed="${color === c}" data-action="${action}" data-color="${c}"></button>`).join("")}</div>`;
@@ -507,7 +593,7 @@ async function handleAction(event) {
     case "context-earlier":
     case "context-later": {
       const n=book.notes.find(n=>n.id===contextNoteId);
-      if(!n) {dialog.close();break;}
+      if(!n) {dismissDialog();break;}
       if(action === "context-earlier" || action === "context-later") {
         const ordered=sortNotes(book.notes,book.sort);
         const group=ordered.filter(note=>note.pinned===n.pinned), index=group.findIndex(note=>note.id===n.id);
@@ -525,24 +611,24 @@ async function handleAction(event) {
         if(action === "context-pin") n.pinned=!n.pinned;
         else book.notes=book.notes.filter(note=>note.id!==n.id);
       },{message:action === "context-pin" ? n.pinned ? "Note unpinned" : "Note pinned" : `Deleted ${heading(n)}`});
-      dialog.close(); break;
+      dismissDialog(); break;
     }
     case "fullscreen":
       await toggleFullscreen();
       break;
     case "new-note":
-      dialog.close();
+      dismissDialog();
       create(false);
       break;
     case "new-list":
-      dialog.close();
+      dismissDialog();
       create(true);
       break;
     case "select-notes":
-      selecting=true; selectionNotice=false; selectedNotes.clear(); renderAll();
+      beginSelection();
       break;
     case "selection-done":
-      selecting=false; selectedNotes.clear(); renderAll();
+      dismissSelection();
       break;
     case "selection-tag-add":
     case "selection-tag-remove":
@@ -675,7 +761,7 @@ async function handleAction(event) {
     case "row-up":
     case "row-down": {
       const rowId = dialogContext.id;
-      dialog.close();
+      dismissDialog();
       reorder(rowId, action === "row-up" ? -1 : 1);
       break;
     }
@@ -775,14 +861,14 @@ async function handleAction(event) {
     }
     case "remove-photo": {
       const photoId = dialogContext.id;
-      dialog.close();
+      dismissDialog();
       editNote((n) => (n.photos = n.photos.filter((p) => p.id !== photoId)), {
         message: "Photo removed",
       });
       break;
     }
     case "close-dialog":
-      dialog.close();
+      dismissDialog();
       break;
     case "export":
       exportBook();
@@ -792,7 +878,7 @@ async function handleAction(event) {
       break;
     case "confirm-import": {
       const incoming = dialogContext.backup;
-      dialog.close();
+      dismissDialog();
       let count;
       change(() => (count = importBackup(book, incoming)), {
         message: "Backup imported",
@@ -970,6 +1056,13 @@ dialog.addEventListener("keydown", e => {
     e.preventDefault(); $('[data-action="add-loose-tag"]').click();
   }
 });
+dialog.addEventListener("cancel", e => { e.preventDefault(); dismissDialog(); });
+dialog.addEventListener("close", () => {
+  if (navigation()?.overlay && !closingDialogHistory) {
+    closingDialogHistory = true;
+    history.back();
+  }
+});
 dialog.addEventListener("click", (e) => {
   if (e.target === dialog) {
     const r = dialog.getBoundingClientRect();
@@ -979,7 +1072,7 @@ dialog.addEventListener("click", (e) => {
       e.clientY < r.top ||
       e.clientY > r.bottom
     )
-      dialog.close();
+      dismissDialog();
   }
 });
 document.addEventListener("keydown", (e) => {
@@ -1012,7 +1105,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (document.fullscreenElement || Date.now() - fullscreenExitAt < 500) return;
     if ($("details[open]")) $("details[open]").open = false;
-    else if(selecting) {selecting=false;selectedNotes.clear();renderAll();}
+    else if(selecting) dismissSelection();
     else if (openId) go(null);
   }
   if(e.target.dataset.field === "box-label" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -1216,20 +1309,22 @@ window.addEventListener("beforeunload", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && saveRevision > writtenRevision) flush();
 });
-window.addEventListener("hashchange", () => {
-  const id = decodeURIComponent(location.hash.slice(1));
-  openId = book.notes.some((n) => n.id === id) ? id : null;
-  renderAll();
-});
+window.addEventListener("popstate", restoreNavigation);
+window.addEventListener("hashchange", restoreNavigation);
 
 async function start() {
   try {
     book = (await read()) || emptyBook();
     validateBackup(book);
-    openId =
-      book.notes.find(
-        (n) => n.id === decodeURIComponent(location.hash.slice(1)),
-      )?.id || null;
+    openId = hashNote();
+    if (!navigation()) {
+      // A direct note link still needs an overview beneath it for Back.
+      history.replaceState(pageState(null), "", pageURL(null));
+      if (openId) history.pushState(pageState(openId), "", pageURL(openId));
+    } else if (navigation().overlay || navigation().selection) {
+      closingDialogHistory = true;
+      history.back();
+    } else history.replaceState(pageState(openId), "", pageURL(openId));
     renderAll();
     if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
     if ("serviceWorker" in navigator)
@@ -1255,3 +1350,4 @@ if (navigator.locks) {
     },
   );
 } else start();
+
