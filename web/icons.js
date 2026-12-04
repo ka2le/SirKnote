@@ -1,4 +1,5 @@
 export const icons = {
+  fullscreen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   back: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4,12H4.8M10.6,6.2L4.8,12L10.6,17.8" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/></svg>',
   bowtie:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 46 26" aria-hidden="true"><path d="M14.5,13L4,2Q0,0 0,4V22Q0,26 4,24Z" fill="currentColor"/><path d="M31.5,13L42,2Q46,0 46,4V22Q46,26 42,24Z" fill="currentColor"/><path d="M20,5.5H26A3.5,3.5 0,0 1,29.5,9V17A3.5,3.5 0,0 1,26,20.5H20A3.5,3.5 0,0 1,16.5,17V9A3.5,3.5 0,0 1,20,5.5Z" fill="currentColor"/></svg>',

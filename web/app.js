@@ -64,6 +64,37 @@ const fullDate = (stamp) =>
 const tagLabel = (t) =>
   `<span class="tag-label" style="--accent:${t.color}">${esc(t.label || t.name)}</span>`;
 
+// Update controls in place: fullscreen/window changes must not rebuild draft fields.
+let fullscreenExitAt = 0;
+function fullscreenControl() {
+  return `<details class="menu fullscreen-menu"><summary class="tool" aria-label="Fullscreen options" title="Fullscreen options">${icon("fullscreen")}</summary><div class="menu-panel"><button type="button" data-action="fullscreen" aria-pressed="false">Enter fullscreen</button><p class="fullscreen-help">Tap or click to fill the screen. To leave, use Exit fullscreen here or press Esc. Keyboard: focus this menu, press Enter, then Tab to the button.</p><p class="fullscreen-unavailable" hidden>This browser does not support fullscreen. Use its own fullscreen command if available.</p></div></details>`;
+}
+function updateFullscreen() {
+  document.querySelectorAll('[data-action="fullscreen"]').forEach((button) => {
+    const active = !!document.fullscreenElement;
+    button.textContent = active ? "Exit fullscreen" : "Enter fullscreen";
+    button.setAttribute("aria-pressed", String(active));
+    button.disabled = !active && !document.fullscreenEnabled;
+    button.closest(".menu-panel").querySelector(".fullscreen-unavailable").hidden = !button.disabled;
+  });
+}
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (document.fullscreenEnabled) await document.documentElement.requestFullscreen();
+    else notify("Fullscreen is unavailable in this browser. Your notes remain usable here.");
+  } catch (error) {
+    console.warn("Fullscreen request failed:", error);
+    notify("Could not change fullscreen. Try again using Fullscreen options, or use your browser's fullscreen command.");
+  }
+  updateFullscreen();
+}
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) fullscreenExitAt = Date.now();
+  updateFullscreen();
+  document.querySelectorAll("textarea").forEach(resize);
+});
+
 function notify(message, undo = false) {
   clearTimeout(toastTimer);
   $("#toast").innerHTML =
@@ -177,6 +208,7 @@ function go(id, focus = false) {
 }
 function create(list) {
   const n = newNote(list);
+  n.tags = [...filters];
   change(() => book.notes.push(n));
   go(n.id, true);
 }
@@ -227,7 +259,7 @@ function renderAll() {
   app.innerHTML = `<section class="sidebar" aria-label="Notes overview">
     <div class="brand">${icon("bowtie")}<span>SIR KNOTE</span></div>
     <header class="topbar"><h1>Notes<span class="overview-count"></span></h1>${tool("undoall", "Undo", "undo", undoStack.length ? "" : "disabled")}
-      <details class="menu"><summary class="tool" aria-label="Notes options" title="Notes options">${icon("more")}</summary><div class="menu-panel">${menuAction("Manage tags", "manage-tags", "tag")}${menuAction("Import backup", "import", "folder")}${menuAction("Export backup", "export", "copy")}</div></details>${tool("settings", "Settings", "settings")}</header>
+      <details class="menu"><summary class="tool" aria-label="Notes options" title="Notes options">${icon("more")}</summary><div class="menu-panel">${menuAction("Manage tags", "manage-tags", "tag")}${menuAction("Import backup", "import", "folder")}${menuAction("Export backup", "export", "copy")}</div></details>${fullscreenControl()}${tool("settings", "Settings", "settings")}</header>
     <div class="search">${icon("search")}<input type="search" id="search" placeholder="Search notes" aria-label="Search notes" value="${esc(query)}" autocomplete="off">${tool("close", "Clear search", "clear-search", query ? "" : "hidden")}</div>
     <nav class="tags" aria-label="Filter notes by tags">${tabs()}</nav>
     <div class="notes-scroll" id="workspace" tabindex="-1"></div>
@@ -235,12 +267,13 @@ function renderAll() {
   </section>
   <section class="editor" aria-label="${current() ? "Note editor" : "Open a note"}">${current() ? editor(current()) : `<div class="editor-placeholder">${icon("bowtie")}<p>A place for your next thought.</p><div class="hints"><span><span class="kbd">Alt N</span> New note</span><span><span class="kbd">Alt L</span> New list</span></div></div>`}</section>`;
   renderGrid();
+  updateFullscreen();
   status();
   $(".notes-scroll").scrollTop = overviewScroll;
   document.querySelectorAll("textarea").forEach(resize);
 }
 function editor(n) {
-  return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${!n.list ? tool("image", "Attach images", "photos") : n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : ""}<span class="space"></span><span class="mono save-state" aria-live="polite">Saved</span>${!n.list ? tool("copy", "Copy note", "copy") : ""}
+  return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${!n.list ? tool("image", "Attach images", "photos") : n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : ""}<span class="space"></span><span class="mono save-state" aria-live="polite">Saved</span>${fullscreenControl()}${!n.list ? tool("copy", "Copy note", "copy") : ""}
     <details class="menu"><summary class="tool" aria-label="Note options" title="Note options">${icon("more")}</summary><div class="menu-panel">
     ${n.list ? menuAction("Uncheck all", "uncheck-all", "uncheck") + menuAction("Check all", "check-all", "check") + menuAction("Delete all checked", "delete-checked", "trash", true) + menuAction("Copy list", "copy", "copy") + "<hr>" : ""}
     ${menuAction(n.pinned ? "Unpin" : "Pin", "pin", "pin")}${menuAction("Tags & color", "note-tags", "tag")}<hr>${menuAction("Delete", "delete-note", "trash", true)}</div></details></header>
@@ -380,6 +413,9 @@ async function handleAction(event) {
     .querySelectorAll("details.menu[open]")
     .forEach((d) => (d.open = false));
   switch (action) {
+    case "fullscreen":
+      await toggleFullscreen();
+      break;
     case "new-note":
       dialog.close();
       create(false);
@@ -774,6 +810,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    if (document.fullscreenElement || Date.now() - fullscreenExitAt < 500) return;
     if ($("details[open]")) $("details[open]").open = false;
     else if (openId) go(null);
   }

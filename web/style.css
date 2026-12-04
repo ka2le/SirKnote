@@ -1118,3 +1118,7 @@ dialog p {
     transition: none !important;
   }
 }
+
+.fullscreen-menu .menu-panel { width: min(280px, calc(100vw - 32px)); }
+.fullscreen-help, .fullscreen-unavailable { margin: 8px 12px 12px; font-size: .85rem; line-height: 1.5; color: var(--muted); }
+.fullscreen-unavailable { color: var(--ink); }

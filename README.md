@@ -10,9 +10,13 @@ The website starts with an empty notebook. The tag catalog follows the Android a
 
 The service worker caches the app after a successful online visit, so it can reopen offline. Browsers that support installation can add it to the home screen. One writable tab per browser profile prevents accidental concurrent overwrites.
 
+## Fullscreen
+
+Open Fullscreen options (the corner icon) in the overview or note toolbar, then choose Enter fullscreen. The menu includes touch and keyboard instructions. Use Exit fullscreen or Esc to leave. Controls follow the browser's real fullscreen state; unsupported browsers show an explanation. Resizing or rotating keeps the current draft. New notes and lists inherit the active tag filters.
+
 ## Google Keep
 
-**Keep sync is deferred, as requested.** There are no credential inputs, Google requests, companion processes, or hosted sync endpoints in this version. The original Android master-token flow requires an auth endpoint that does not allow browser cross-origin access. Google Keep's notes endpoint supports CORS, but a static website cannot exchange/renew a master token directly. A later implementation needs an approved architecture for renewal. The Keep row in Settings explicitly shows its deferred status.
+**Automatic phone, Codex and Google Keep sync are deferred.** Backup export/import is a manual transfer, not automatic sync. There are no credential inputs, Google requests, companion processes, or hosted sync endpoints in this version. The original Android master-token flow requires an auth endpoint that does not allow browser cross-origin access. Google Keep's notes endpoint supports CORS, but a static website cannot exchange/renew a master token directly. A later implementation needs an approved architecture for renewal. The Keep row in Settings explicitly shows its deferred status.
 
 ## Develop
 

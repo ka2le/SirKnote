@@ -1,4 +1,5 @@
-const CACHE = "sir-knote-v1";
+const CACHE = `sir-knote-${self.registration.scope}-v2`;
+const CACHE_PREFIX = `sir-knote-${self.registration.scope}-`;
 const ASSETS = [
   "./",
   "./index.html",
@@ -25,7 +26,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith("sir-knote-") && k !== CACHE)
+            .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE)
             .map((k) => caches.delete(k)),
         ),
       )
