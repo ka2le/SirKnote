@@ -1083,3 +1083,18 @@ dialog.bottom-sheet {padding-top:40px;}
 .settings-sheet .settings-row > svg {order:2;}
 /* Native editors show the caret and contextual row tools while typing, without a field frame. */
 .note-title:focus-visible,.note-body:focus-visible,.row-text:focus-visible,.box-number:focus-visible {outline:none;caret-color:var(--mint);}
+
+.stamp-fields { flex:0 0 112px; width:112px; align-self:start; padding-top:5px; font-family:var(--mono,monospace); }
+.stamp-part { position:relative; display:flex; align-items:center; }
+.stamp-fields input[data-field] { width:100%; min-width:0; border:0; background:transparent; color:var(--ink); padding:3px 0; font-size:.8rem; min-height:28px; font-family:inherit; }
+.stamp-fields input[aria-invalid="true"] { text-decoration:underline wavy var(--danger,#f6a5ae); }
+.stamp-pick { display:none; font-size:.7rem; min-height:28px; padding:2px; color:var(--mint); }
+.stamp-part:focus-within .stamp-pick { display:block; }
+.stamp-native { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+.stamp-error { font-size:.65rem; color:var(--danger,#f6a5ae); }
+@media(max-width:450px) { .list-row:has(.stamp-fields) { flex-wrap:wrap; } .stamp-fields { flex-basis:104px; width:104px; } .list-row:has(.stamp-fields) .row-text { min-width:90px; } }
+
+.attached-file { display:flex; gap:8px; align-items:start; border-bottom:1px solid var(--rule); padding:8px 0; margin-left:12px; }
+.attached-file[data-attached-row] { margin-left:52px; }
+.attached-content { flex:1; min-width:0; overflow-wrap:anywhere; }
+.attached-content audio { display:block; width:100%; max-width:360px; height:40px; margin-top:6px; }

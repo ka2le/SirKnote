@@ -45,6 +45,7 @@ export const newNote = (list = false) => ({
   items: list ? [newItem()] : [],
   tags: [],
   photos: [],
+  files: [],
   pinned: false,
   color: null,
   kind: "plain",
@@ -67,6 +68,7 @@ export function matches(n, query, filters) {
       n.body,
       ...n.items.map((r) => r.text),
       ...n.photos.map((p) => p.name),
+      ...(n.files || []).map(p => p.name),
     ].some((t) =>
       t.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
     )
@@ -103,7 +105,7 @@ export function plainText(note) {
           .map((r) =>
             r.section
               ? `---${r.text}---`
-              : `${r.checked ? "[x]" : "[ ]"} ${r.text}`,
+              : `${r.checked ? "[x]" : "[ ]"} ${note.kind === "timestamped" ? `${r.stampDate || ""} ${r.stampTime || ""} ` : ""}${r.text}`,
           )
           .join("\n")
       : note.body,
@@ -167,10 +169,21 @@ export function validateBackup(input) {
         typeof r.text !== "string" ||
         typeof r.checked !== "boolean" ||
         typeof r.section !== "boolean" ||
-        !validColor(r.sectionColor)
+        !validColor(r.sectionColor) ||
+        (r.stampDate != null && (typeof r.stampDate !== "string" || r.stampDate.length > 100)) ||
+        (r.stampTime != null && (typeof r.stampTime !== "string" || r.stampTime.length > 100))
       )
         throw new Error("The backup contains an invalid list row.");
       rowIds.add(r.id);
+    }
+    if (n.files != null && !Array.isArray(n.files)) throw new Error("Invalid attached files.");
+    const fileIds=new Set();
+    for (const f of n.files || []) {
+      if (!shortString(f.id) || fileIds.has(f.id) || !shortString(f.name) || typeof f.type !== "string" ||
+          typeof f.data !== "string" || f.data.length > 29 * 1024 * 1024 ||
+          !/^data:[a-z0-9!#$&^_.+\/-]+;base64,[a-zA-Z0-9+/=]*$/i.test(f.data) ||
+          (f.rowId != null && !n.items.some(r=>r.id===f.rowId))) throw new Error("The backup contains an invalid attached file.");
+      fileIds.add(f.id);
     }
     for (const p of n.photos) {
       if (
@@ -196,13 +209,33 @@ export function importBackup(current, imported) {
     if (!existing) current.tags.push({ ...t, id });
   }
   // Copies intentionally get fresh identities: importing cannot overwrite newer local edits.
-  for (const n of backup.notes)
-    current.notes.push({
-      ...n,
-      id: crypto.randomUUID(),
-      tags: n.tags.map((t) => tagMap.get(t)),
-      items: n.items.map((r) => ({ ...r, id: crypto.randomUUID() })),
-      photos: n.photos.map((p) => ({ ...p, id: crypto.randomUUID() })),
-    });
+  for (const n of backup.notes) {
+    const rows = new Map(n.items.map(r=>[r.id,crypto.randomUUID()]));
+    current.notes.push({ ...n, id:crypto.randomUUID(), tags:n.tags.map(t=>tagMap.get(t)),
+      items:n.items.map(r=>({...r,id:rows.get(r.id)})),
+      photos:n.photos.map(p=>({...p,id:crypto.randomUUID()})),
+      files:(n.files||[]).map(f=>({...f,id:crypto.randomUUID(),rowId:f.rowId ? rows.get(f.rowId) : null})) });
+  }
   return backup.notes.length;
+}
+
+export function timestamp(now = new Date()) {
+  const pad = x => String(x).padStart(2,"0");
+  return { stampDate: `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`, stampTime: `${pad(now.getHours())}:${pad(now.getMinutes())}` };
+}
+export function validTimestamp(date, time) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time || "")) return false;
+  const [y,m,d]=date.split("-").map(Number), value=new Date(0);
+  value.setFullYear(y,m-1,d); value.setHours(12,0,0,0);
+  return value.getFullYear()===y && value.getMonth()===m-1 && value.getDate()===d;
+}
+export function stampRows(note, now = new Date()) {
+  for (const row of note.items) if (!row.section && row.stampDate == null && row.stampTime == null) Object.assign(row,timestamp(now));
+}
+export function sortTimestamps(note) {
+  let start=0;
+  for (let index=0; index<=note.items.length; index++) if(index===note.items.length || note.items[index].section) {
+    const chunk=note.items.slice(start,index).sort((a,b) => Number(a.checked)-Number(b.checked) || Number(!validTimestamp(a.stampDate,a.stampTime))-Number(!validTimestamp(b.stampDate,b.stampTime)) || (validTimestamp(a.stampDate,a.stampTime) && validTimestamp(b.stampDate,b.stampTime) ? `${a.stampDate}T${a.stampTime}`.localeCompare(`${b.stampDate}T${b.stampTime}`) : 0));
+    note.items.splice(start,chunk.length,...chunk); start=index+1;
+  }
 }

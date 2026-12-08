@@ -39,3 +39,9 @@ Existing GitHub Actions Pages workflow succeeded for scoped frontend commits. Cu
 ## Material limits
 
 Static notes-only scope remains: no AI/chat, model management, automatic phone/Codex/Keep sync, new authentication or backend. Backups are manual. Native Settings contains those excluded capabilities; the web preserves its notes-related settings and existing portable backups. Browser context menus/manual earlier-later controls adapt native gestures for mouse, touch and keyboard. Overflow, filter, sort and selection-tag menus now dismiss in place with browser Back, as well as Escape/outside tap. Android and browser keyboard/checkbox rendering retain platform differences.
+
+## 8 December 2026 browser-capable additions
+
+Added local byte-backed file/audio attachments and Time stamped lists from current native notes behavior. Nine model checks pass, including timestamp grouping/drafts and exact backup bytes/remapped row identities. Fresh isolated Chromium checks actual text/audio chooser import, exact downloaded bytes, audio Play/Pause, Remove/Undo, real backup download/import/reload with byte comparison and subsequent playback, inline date/time keyboard sequencing, oldest-first sorting, incomplete timestamp persistence and 360px→wide continuity. Rendered compact/wide states were reviewed.
+
+Injected QuotaExceededError at IndexedDB put proves the old stored notebook survives, pending attachment bytes remain exportable and Retry commits them after recovery. A 20MB+1-byte import is rejected before mutation. Browser quotas vary; the deterministic refusal tests recovery, not a universal capacity guarantee. Audio is persisted as data, not a saved object URL. Native exact cursor embedding, camera-specific intent, Android file sharing and signed Buds/Readwings providers remain platform-specific. No AI, server or automatic phone sync was added.

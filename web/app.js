@@ -2,6 +2,7 @@ import { storageBox, storageTheme, sortNotes, sortChoices } from "./native-patte
 import { icons } from "./icons.js";
 import { read, write } from "./storage.js";
 import {
+  timestamp, validTimestamp, stampRows, sortTimestamps,
   emptyBook,
   newNote,
   newItem,
@@ -201,7 +202,7 @@ function historyTools() {
   return tool("undoall", "Undo", "undo", undoStack.length ? "" : "disabled") + (redoStack.length ? tool("redo", "Redo", "redo") : "");
 }
 function hasContent(n) {
-  return !!(n.title.trim() || n.body.trim() || n.items.some(r => r.section || r.text.trim()) || n.photos.length);
+  return !!(n.title.trim() || n.body.trim() || n.items.some(r => r.section || r.text.trim()) || n.photos.length || n.files?.length);
 }
 function refreshUndo() {
   document.querySelectorAll('[data-action="undo"]').forEach(b => b.disabled = !undoStack.length);
@@ -443,7 +444,7 @@ function renderAll() {
   renderedNoteId = openId;
 }
 function editor(n) {
-  return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${!n.list ? tool("image", "Attach images", "photos") : n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : ""}<span class="space"></span>${!n.list ? tool("copy", "Copy note", "copy") : ""}
+  return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${tool("folder", "Attach files", "photos")}${n.list && n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : n.kind === "timestamped" ? tool("sort", "Sort oldest first", "sort-timestamps") : ""}<span class="space"></span>${!n.list ? tool("copy", "Copy note", "copy") : ""}
     <details class="menu"><summary class="tool" aria-label="Note options" title="Note options">${icon("more")}</summary><div class="menu-panel">
     ${n.list ? (n.items.some(r=>!r.section && r.checked) ? menuAction("Uncheck all", "uncheck-all", "uncheck") : "") + `<button type="button" data-action="delete-checked" class="danger" ${n.items.some(r=>!r.section && r.checked) ? "" : 'disabled title="Check an item to delete checked items"'}>Delete all checked</button>` + (n.items.some(r=>!r.section && !r.checked) ? menuAction("Check all", "check-all", "check") : "") + menuAction("Copy list", "copy", "copy") + "<hr>" : ""}
     ${menuAction(n.pinned ? "Unpin" : "Pin", "pin", "pin")}<hr>${menuAction("Delete", "delete-note", "trash", true)}<hr>${fullscreenControl()}</div></details></header>
@@ -454,7 +455,7 @@ function editor(n) {
           .map(tagLabel)
           .join("")}${n.pinned ? icon("pin") : ""}</button></div>
       ${n.list ? `${n.kind === "storage" ? `<div class="search list-search">${icon("search")}<input type="search" id="list-search" aria-label="Search boxes" placeholder="Search boxes" value="${esc(listQuery)}"><span class="box-summary mono" ${listQuery ? "hidden" : ""}>${n.items.filter(r=>!r.section && storageBox(r.text)).length} boxes · ${n.items.filter(r=>!r.section && storageBox(r.text)?.contents.toUpperCase().includes("MER PLATS")).length} with room</span></div>${storageFilters(n)}` : ""}<div class="list-rows">${renderRows(n)}</div>` : `<textarea class="note-body" aria-label="Write" placeholder="Write…" data-field="body" spellcheck="true">${esc(n.body)}</textarea>`}
-      <div class="photos">${n.photos.map((p) => `<button class="photo" type="button" data-action="photo" data-id="${p.id}" aria-label="View ${esc(p.name)}"><img src="${p.data}" alt="${esc(p.name)}" loading="lazy"></button>`).join("")}</div>
+      ${attachmentRows(n,null)}<div class="photos">${n.photos.map((p) => `<button class="photo" type="button" data-action="photo" data-id="${p.id}" aria-label="View ${esc(p.name)}"><img src="${p.data}" alt="${esc(p.name)}" loading="lazy"></button>`).join("")}</div>
     </div><div class="blank-switch" ${hasContent(n) ? "hidden" : ""}>${tool(n.list ? "note" : "list", n.list ? "Switch to note" : "Switch to list", "switch-blank")}</div><div class="bottom-undo" aria-label="Edit history">${historyTools()}</div>`;
 }
 function renderRows(n) {
@@ -470,7 +471,7 @@ function renderRows(n) {
     const grip = `<button type="button" class="grip" draggable="true" data-action="row-order" data-id="${r.id}" title="Reorder item. Alt + Up or Down also moves it." aria-label="Reorder ${esc(r.text || (r.section ? "section" : "item"))}">${icon("grip")}</button>`;
     const check = r.section ? "" : `<label class="check-wrap"><input type="checkbox" data-field="checked" data-id="${r.id}" aria-label="${r.checked ? "Uncheck" : "Check"} ${esc(r.text || "item")}" ${r.checked ? "checked" : ""}></label>`;
     const field = box ? `<textarea rows="1" class="box-number${box.label.length>3?" long":""}" data-field="box-label" data-id="${r.id}" aria-label="Box number">${esc(box.label)}</textarea><div class="box-content"><textarea rows="1" class="row-text" data-field="box-contents" data-id="${r.id}" aria-label="Contents" placeholder="Contents" spellcheck="true">${esc(box.contents)}</textarea><span class="box-theme mono">${esc(storageTheme(r.text))}</span></div>` : `<textarea rows="1" class="row-text" data-field="row" data-id="${r.id}" aria-label="${r.section ? "Section name" : "List item"}" placeholder="${r.section ? "Section name" : "Item"}" spellcheck="true">${esc(r.text)}</textarea>`;
-    return `<div class="list-row${r.section ? " section" : ""}${r.checked ? " checked" : ""}${box ? " box-row" : ""}" data-row="${r.id}" ${color ? `style="--accent:${color};--row-bg:color-mix(in srgb,${color} 10%,transparent)"` : ""}>${grip}${check}${field}${r.section ? tool("settings", "Section settings", "section-settings", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-settings"') : ""}${tool("close", r.section ? "Delete section" : "Delete item", "remove-row", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-remove"')}</div>`;
+    return `<div class="list-row${r.section ? " section" : ""}${r.checked ? " checked" : ""}${box ? " box-row" : ""}" data-row="${r.id}" ${color ? `style="--accent:${color};--row-bg:color-mix(in srgb,${color} 10%,transparent)"` : ""}>${grip}${check}${n.kind === "timestamped" && !r.section ? stampFields(r) : ""}${field}${r.section ? tool("settings", "Section settings", "section-settings", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-settings"') : ""}${tool("close", r.section ? "Delete section" : "Delete item", "remove-row", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-remove"')}</div>${attachmentRows(n,r.id)}`;
   };
   const unchecked=rows.filter(r=>r.section || !r.checked), checked=rows.filter(r=>!r.section && r.checked);
   return unchecked.map(rowHTML).join("") + `${!unchecked.some(r=>!r.section) && (listQuery || themeFilter) ? '<p class="subtle no-boxes">No matching boxes</p>' : ''}<div class="add-row">${tool("plus", "Add checklist item", "add-item")}${tool("divider", "Add section", "add-section")}</div>` + (checked.length ? `<div class="completed-label">Checked · ${checked.length}</div>${checked.map(rowHTML).join("")}` : "");
@@ -487,6 +488,10 @@ function focusRow(id, cursor = null) {
   if (field && cursor != null) field.setSelectionRange(cursor, cursor);
   field?.scrollIntoView({ block: "nearest" });
 }
+function stampFields(r) {
+  const valid=validTimestamp(r.stampDate,r.stampTime);
+  return `<div class="stamp-fields"><div class="stamp-part"><input type="text" inputmode="numeric" data-field="stampDate" data-id="${r.id}" aria-label="Entry date" aria-invalid="${!valid}" placeholder="yyyy-MM-dd" value="${esc(r.stampDate || "")}"><button type="button" class="stamp-pick" data-action="pick-stamp" data-id="${r.id}" data-component="stampDate" aria-label="Pick entry date">Pick…</button><input class="stamp-native" type="date" tabindex="-1" data-picker="stampDate" data-id="${r.id}" aria-label="Choose date" value="${valid ? r.stampDate : ""}"></div><div class="stamp-part"><input type="text" inputmode="numeric" data-field="stampTime" data-id="${r.id}" aria-label="Entry time" aria-invalid="${!valid}" placeholder="HH:mm" value="${esc(r.stampTime || "")}"><button type="button" class="stamp-pick" data-action="pick-stamp" data-id="${r.id}" data-component="stampTime" aria-label="Pick entry time">Pick…</button><input class="stamp-native" type="time" step="60" tabindex="-1" data-picker="stampTime" data-id="${r.id}" aria-label="Choose time" value="${valid ? r.stampTime : ""}"></div><small class="stamp-error" ${valid ? "hidden" : ""}>yyyy-MM-dd · HH:mm</small></div>`;
+}
 function addRow(section = false, after = null) {
   const row = newItem(section);
   editNote((n) => {
@@ -494,6 +499,7 @@ function addRow(section = false, after = null) {
       ? n.items.findIndex((r) => r.id === after) + 1
       : n.items.length;
     if(!section) {
+      if(n.kind === "timestamped") Object.assign(row,timestamp());
       row.checked = !!(after && n.items[index-1]?.checked);
       if(n.kind === "storage") row.text = storagePrefix(n);
     }
@@ -510,7 +516,7 @@ function splitRow(field) {
   const offset=field.dataset.field === "box-contents" ? source.text.length-field.value.length : 0;
   const start=offset+field.selectionStart, end=offset+field.selectionEnd;
   const prefix=n.kind === "storage" ? storagePrefix(n) : "";
-  const row={...newItem(),text:prefix+source.text.slice(end),checked:source.checked};
+  const row={...newItem(),...(n.kind === "timestamped" ? timestamp() : {}),text:prefix+source.text.slice(end),checked:source.checked};
   editNote(n=>{
     const index=n.items.findIndex(r=>r.id===source.id);
     n.items[index].text=source.text.slice(0,start);
@@ -527,6 +533,7 @@ function mergeRow(field) {
   const cursor=previous.text.length;
   editNote(n=>{
     n.items.find(r=>r.id===previous.id).text+=source.text;
+    for (const file of n.files || []) if(file.rowId === source.id) file.rowId=previous.id;
     n.items=n.items.filter(r=>r.id!==source.id);
   });
   const next=$(`[data-field="row"][data-id="${previous.id}"], [data-field="box-contents"][data-id="${previous.id}"]`);
@@ -566,6 +573,7 @@ function tagsDialog(manage = false) {
                   ["plain", "General"],
                   ["shopping", "Shopping"],
                   ["storage", "Storage"],
+                  ["timestamped", "Time stamped"],
                 ]
                   .map(
                     ([k, label]) =>
@@ -766,7 +774,7 @@ async function handleAction(event) {
       addRow(true);
       break;
     case "remove-row":
-      editNote((n) => (n.items = n.items.filter((r) => r.id !== id)), {
+      editNote((n) => { n.items = n.items.filter(r=>r.id!==id); n.files=(n.files||[]).filter(f=>f.rowId!==id); }, {
         message: "Row deleted",
       });
       break;
@@ -786,7 +794,7 @@ async function handleAction(event) {
       break;
     case "delete-checked":
       editNote(
-        (n) => (n.items = n.items.filter((r) => r.section || !r.checked)),
+        (n) => { n.items = n.items.filter(r=>r.section || !r.checked); n.files=(n.files||[]).filter(f=>!f.rowId || n.items.some(r=>r.id===f.rowId)); },
         { message: "Checked items deleted" },
       );
       break;
@@ -802,6 +810,14 @@ async function handleAction(event) {
       const rowId = dialogContext.id;
       dismissDialog();
       reorder(rowId, action === "row-up" ? -1 : 1);
+      break;
+    }
+    case "sort-timestamps":
+      editNote(sortTimestamps, {message:"Sorted oldest first"});
+      break;
+    case "pick-stamp": {
+      const picker=$(`[data-row="${id}"] [data-picker="${button.dataset.component}"]`);
+      try { picker.showPicker(); } catch { picker.hidden=false; picker.focus(); }
       break;
     }
     case "sort-number":
@@ -854,7 +870,7 @@ async function handleAction(event) {
       break;
     }
     case "kind":
-      editNote((n) => (n.kind = button.dataset.kind));
+      editNote((n) => { n.kind = button.dataset.kind; if(n.kind === "timestamped") stampRows(n); });
       tagsDialog();
       break;
     case "delete-tag": {
@@ -886,8 +902,17 @@ async function handleAction(event) {
       break;
     }
     case "photos":
+      pendingFileRow = current().list ? focusedFileRow : null;
       pendingPhotoNote = openId;
       $("#photo-file").click();
+      break;
+    case "download-file": {
+      const file=current().files.find(f=>f.id===id);
+      const blob=await fetch(file.data).then(r=>r.blob()), url=URL.createObjectURL(blob);
+      const a=document.createElement("a"); a.href=url; a.download=file.name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),60000); break;
+    }
+    case "remove-file":
+      editNote(n=>n.files=n.files.filter(f=>f.id!==id),{message:"File removed"});
       break;
     case "photo": {
       const p = current().photos.find((p) => p.id === id);
@@ -1003,7 +1028,7 @@ app.addEventListener("input", (e) => {
     document.querySelectorAll(".row-text").forEach(resize);
     return;
   }
-  if (!["title", "body", "row", "box-label", "box-contents"].includes(field)) return;
+  if (!["title", "body", "row", "box-label", "box-contents", "stampDate", "stampTime"].includes(field)) return;
   const value = e.target.value,
     id = e.target.dataset.id;
   editNote(
@@ -1014,6 +1039,12 @@ app.addEventListener("input", (e) => {
         const contents=$(`[data-field="box-contents"][data-id="${id}"]`).value;
         row.text = `${label} - ${contents}`;
         $(`[data-row="${id}"] .box-theme`).textContent = storageTheme(row.text);
+      } else if (field === "stampDate" || field === "stampTime") {
+        const row=n.items.find(r=>r.id===id); row[field]=value;
+        const holder=$(`[data-row="${id}"] .stamp-fields`);
+        const valid=validTimestamp(row.stampDate,row.stampTime);
+        holder.querySelectorAll("input[data-field]").forEach(input=>input.setAttribute("aria-invalid",!valid));
+        holder.querySelector(".stamp-error").hidden=valid;
       } else if (field === "row") n.items.find((r) => r.id === id).text = value;
       else n[field] = value;
     },
@@ -1024,6 +1055,12 @@ app.addEventListener("input", (e) => {
 
 });
 app.addEventListener("change", (e) => {
+  if(e.target.dataset.picker) {
+    const field=e.target.dataset.picker, id=e.target.dataset.id, value=e.target.value;
+    if(value) editNote(n => n.items.find(r=>r.id===id)[field]=value);
+    $(`[data-field="${field}"][data-id="${id}"]`)?.focus();
+    return;
+  }
   if (e.target.dataset.field === "checked") {
     const id = e.target.dataset.id;
     editNote(
@@ -1148,6 +1185,11 @@ document.addEventListener("keydown", (e) => {
     if ($("details.menu[open]")) { e.preventDefault(); dismissMenus(); }
     else if(selecting) dismissSelection();
     else if (openId) go(null);
+  }
+  if(["stampDate","stampTime"].includes(e.target.dataset.field) && e.key === "Enter" && !e.isComposing) {
+    e.preventDefault();
+    const next=e.target.dataset.field === "stampDate" ? "stampTime" : "row";
+    $(`[data-field="${next}"][data-id="${e.target.dataset.id}"]`)?.focus(); return;
   }
   if(e.target.dataset.field === "box-label" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -1314,31 +1356,35 @@ async function imageData(file) {
   image.close();
   return canvas.toDataURL("image/webp", 0.88);
 }
-$("#photo-file").addEventListener("change", async (e) => {
-  const files = [...e.target.files],
-    noteId = pendingPhotoNote;
-  e.target.value = "";
-  if (!files.length) return;
+let focusedFileRow=null, pendingFileRow=null;
+app.addEventListener("focusin",e=>{ if(e.target.dataset.field === "row" || e.target.dataset.field === "box-contents") focusedFileRow=e.target.dataset.id; });
+function attachmentRows(n,rowId) {
+  return (n.files||[]).filter(f=>(f.rowId||null)===rowId).map(f=>`<div class="attached-file" ${rowId ? `data-attached-row="${rowId}"` : ""}><div class="attached-content"><span>${esc(f.name)}</span>${f.type.startsWith("audio/") ? `<audio controls preload="none" src="${esc(f.data)}" aria-label="Play ${esc(f.name)}"></audio>` : ""}</div><details class="menu"><summary class="tool" aria-label="Options for ${esc(f.name)}">${icon("more")}</summary><div class="menu-panel"><button type="button" data-action="download-file" data-id="${f.id}">Download</button><button type="button" data-action="remove-file" data-id="${f.id}">Remove</button></div></details></div>`).join("");
+}
+function fileData(file) {
+  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error("Could not read "+file.name));reader.readAsDataURL(file);});
+}
+$("#photo-file").addEventListener("change", async e => {
+  const files=[...e.target.files], noteId=pendingPhotoNote, rowId=pendingFileRow;
+  e.target.value=""; if(!files.length) return;
   try {
-    const photos = [];
-    for (const file of files)
-      photos.push({
-        id: crypto.randomUUID(),
-        name: file.name,
-        data: await imageData(file),
-      });
-    if (!book.notes.some((n) => n.id === noteId)) return;
-    change(
-      () => {
-        const n = book.notes.find((n) => n.id === noteId);
-        n.photos.push(...photos);
-        n.updated = Date.now();
-      },
-      { message: `${photos.length === 1 ? "Photo" : "Photos"} added` },
-    );
-  } catch {
-    notify("Could not attach image. Choose a supported image under 30 MB.");
-  }
+    if(files.length>8) throw Error("Choose up to eight files at once.");
+    const photos=[], attached=[];
+    for(const file of files) {
+      if(file.size>20*1024*1024) throw Error(file.name+" is larger than 20 MB. Choose a smaller file.");
+      if(file.type.startsWith("image/")) photos.push({id:crypto.randomUUID(),name:file.name,data:await imageData(file)});
+      else attached.push({id:crypto.randomUUID(),name:file.name,type:file.type||"application/octet-stream",data:await fileData(file)});
+    }
+    if(!book.notes.some(n=>n.id===noteId)) return;
+    if(new Blob([JSON.stringify(book),JSON.stringify(photos),JSON.stringify(attached)]).size > 90*1024*1024)
+      throw Error("These files would make the notebook larger than 90 MB. Remove an attachment or choose smaller files.");
+    change(()=>{
+      const n=book.notes.find(n=>n.id===noteId); n.photos.push(...photos); n.files??=[];
+      let target=n.list && n.items.some(r=>r.id===rowId) ? rowId : null;
+      if(n.list && !target && attached.length) { const row={...newItem(),text:attached.map(f=>f.name).join(", "),...(n.kind === "timestamped" ? timestamp() : {})}; n.items.push(row); target=row.id; }
+      n.files.push(...attached.map(f=>({...f,rowId:target}))); n.updated=Date.now();
+    },{message:"Files added"});
+  } catch(error) { notify(error.message || "Could not attach the selected files."); }
 });
 window.addEventListener("beforeunload", (e) => {
   if (saveRevision > writtenRevision) {
@@ -1391,3 +1437,4 @@ if (navigator.locks) {
     },
   );
 } else start();
+

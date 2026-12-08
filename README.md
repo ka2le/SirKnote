@@ -57,3 +57,11 @@ Text fields retain native browser undo. The toolbar Undo also restores structura
 ## Credits
 
 Design, custom icons, and application behavior are adapted from the local Sir Knote Android project. Font licenses are included in `web/assets/` and linked from Settings.
+
+## Local files and timestamped lists — 8 December 2026
+
+Attach files uses the browser chooser for images, audio and documents. Images retain the existing resized-photo workflow. Other files retain their original bytes and filenames in IndexedDB and JSON backups. Audio plays beside its note or list item; the local options offer Download and recoverable Remove. In lists, new files attach beneath the last focused row, or create an ordinary row when no row is focused. Splitting keeps files with the original row; merging moves them with that row’s content. Row deletion removes its attachments in the same Undo operation. This is row-level browser placement, not Android’s exact text-cursor embedding, camera app or cross-app sharing. Files never upload to a service.
+
+Limits: eight files per selection, 20 MB per file, and a 90 MB notebook budget while attaching files (JSON imports allow 100 MB). Browser quota can be lower; a refused transaction leaves the previous stored notebook intact, keeps edits in memory and offers Export and Retry next to the notebook. Export pending edits before closing a failed save. Download creates a short-lived URL from the stored bytes; audio uses the stored data after reopening. No object URL is saved.
+
+Choose Time stamped from a list’s existing metadata editor. Dates and 24-hour times edit directly, retain incomplete drafts with format feedback, and survive type changes and backup transfer. Enter moves date → time → item; another Enter creates a fresh timestamped row. The top sort orders oldest first inside existing sections and checked groups; equal values retain order and incomplete values sort last. Optional Pick controls use the browser’s native date/time picker where supported.

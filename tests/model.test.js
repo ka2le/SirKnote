@@ -11,7 +11,31 @@ import {
   validateBackup,
   sorted,
   plainText,
+  timestamp, validTimestamp, stampRows, sortTimestamps,
 } from "../web/model.js";
+
+test("timestamps preserve drafts, checked groups, sections and stable equal-time order", () => {
+  const n=newNote(true); n.kind="timestamped";
+  n.items=[{...newItem(),text:"Later",stampDate:"2026-12-08",stampTime:"12:34"},{...newItem(),text:"Earlier",stampDate:"2026-12-07",stampTime:"11:01"},{...newItem(),text:"Incomplete",stampDate:"2026-",stampTime:"1:"}, {...newItem(true),text:"Next"},{...newItem(),text:"Other section"}];
+  stampRows(n,new Date(2026,11,8,15,12));
+  assert.equal(n.items[2].stampDate,"2026-"); assert.equal(n.items[4].stampTime,"15:12");
+  assert.ok(validTimestamp("2024-02-29","23:59")); assert.ok(!validTimestamp("2026-02-29","12:00")); assert.ok(!validTimestamp("2026-12-08","24:00"));
+  sortTimestamps(n); assert.deepEqual(n.items.map(r=>r.text),["Earlier","Later","Incomplete","Next","Other section"]);
+  assert.ok(plainText(n).includes("2026-12-07 11:01 Earlier"));
+  const original=structuredClone(n.items); n.kind="plain"; n.kind="timestamped"; stampRows(n); assert.deepEqual(n.items,original);
+});
+
+test("file backups retain actual bytes and remap row attachment identities", () => {
+  const imported=emptyBook(), n=newNote(true); imported.notes.push(n);
+  n.files=[{id:crypto.randomUUID(),name:"plan.txt",type:"text/plain",data:"data:text/plain;base64,cGxhbg==",rowId:n.items[0].id}];
+  n.items[0].stampDate="2026-"; n.items[0].stampTime="1:";
+  const current=emptyBook(); importBackup(current,imported);
+  assert.equal(current.notes[0].files[0].data,n.files[0].data);
+  assert.equal(current.notes[0].files[0].rowId,current.notes[0].items[0].id);
+  assert.notEqual(current.notes[0].files[0].rowId,n.items[0].id);
+  assert.equal(current.notes[0].items[0].stampDate,"2026-");
+  n.files[0].data="javascript:alert(1)"; assert.throws(()=>validateBackup(imported));
+});
 
 test("moving duplicate list text preserves stable row identities and all other order", () => {
   const n = newNote(true);
