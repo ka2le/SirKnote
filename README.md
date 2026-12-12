@@ -1,6 +1,6 @@
 # Sir Knote
 
-The notes-only website version of the Sir Knote Android app. No AI integration. The mobile interface uses the original night-green palette, Instrument Sans and IBM Plex Mono fonts, custom stationery icons, two-column overview, and ruled note editor. Desktop preserves the overview-to-editor navigation, with a wider overview grid and readable editor width.
+The notes-only website version of the Sir Knote Android app. No AI integration. The mobile interface uses the current charcoal and sage palette, Instrument Sans and IBM Plex Mono fonts, custom stationery icons, two-column overview, and ruled note editor. Desktop preserves the overview-to-editor navigation, with a wider overview grid and readable editor width.
 
 ## Use
 
@@ -23,7 +23,7 @@ See [parity evidence](PARITY.md) and the durable local [reference index](<E:/Cod
 
 ## Google Keep
 
-**Automatic phone, Codex and Google Keep sync are deferred.** Backup export/import is a manual transfer, not automatic sync. There are no credential inputs, Google requests, companion processes, or hosted sync endpoints in this version. The original Android master-token flow requires an auth endpoint that does not allow browser cross-origin access. Google Keep's notes endpoint supports CORS, but a static website cannot exchange/renew a master token directly. A later implementation needs an approved architecture for renewal. The Keep row in Settings explicitly shows its deferred status.
+**Automatic phone, Codex and Google Keep sync are deferred.** Backup export/import is a manual transfer, not automatic sync. There are no credential inputs, Google requests, companion processes, or hosted sync endpoints in this version. The original Android master-token flow requires an auth endpoint that does not allow browser cross-origin access. Google Keep's notes endpoint supports CORS, but a static website cannot exchange/renew a master token directly. A later implementation needs an approved architecture for renewal. Settings lists the supported local backup commands.
 
 ## Develop
 
@@ -65,3 +65,11 @@ Attach files uses the browser chooser for images, audio and documents. Images re
 Limits: eight files per selection, 20 MB per file, and a 90 MB notebook budget while attaching files (JSON imports allow 100 MB). Browser quota can be lower; a refused transaction leaves the previous stored notebook intact, keeps edits in memory and offers Export and Retry next to the notebook. Export pending edits before closing a failed save. Download creates a short-lived URL from the stored bytes; audio uses the stored data after reopening. No object URL is saved.
 
 Choose Time stamped from a list’s existing metadata editor. Dates and 24-hour times edit directly, retain incomplete drafts with format feedback, and survive type changes and backup transfer. Enter moves date → time → item; another Enter creates a fresh timestamped row. The top sort orders oldest first inside existing sections and checked groups; equal values retain order and incomplete values sort last. Optional Pick controls use the browser’s native date/time picker where supported.
+
+## Notebook update, 12 December 2026
+
+Settings → App language switches between English and Svenska. The choice stays in this browser. Note text, tag names, files and backup content keep their original language. Open Tags from Settings or Notes options to search titles, shorthand and descriptions. Edit any field directly. A blank or duplicate name stays as a draft while the previous valid name continues to work.
+
+Filter by list type, configured tags and loose tags. A new list inherits a single selected list type and the active ordinary tags. In Note options, Convert to list splits on newlines and Convert to note keeps the text in stored order. Conversion clears checklist state, sections, dates and list type. Use Undo in the editor to reverse it. Files follow their source line where possible. Sections jumps to a section within a list.
+
+Note options → History shows saved editing sessions. Expand a date, compare with an earlier one, or show the full text. History is local to this browser and retains up to 50 sessions per note, including text since removed, metadata and attachment names. It does not duplicate file or photo bytes. Backups include the current notebook only and never include earlier versions.

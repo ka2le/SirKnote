@@ -8,6 +8,47 @@ export const palette = [
   "#ecaa7e",
   "#afc981",
 ];
+export const listTypes = [
+  ["plain", "General", "#afc981"],
+  ["shopping", "Shopping", "#ecaa7e"],
+  ["storage", "Storage", "#8fbff7"],
+  ["timestamped", "Time stamped", "#7ad6d2"],
+].map(([kind, name, color]) => ({id:"list-type:" + kind, kind, name, color}));
+
+// Derive membership instead of adding a stored tag whenever a list changes type.
+export function catalog(tags) {
+  return [...tags, ...listTypes.filter(type =>
+    !tags.some(t => t.name.toLowerCase() === type.name.toLowerCase()))];
+}
+export function hasTag(n, tag) {
+  return n.tags.includes(tag.id) || (n.list && listTypes.some(type =>
+    type.kind === (n.kind || "plain") && type.name.toLowerCase() === tag.name.toLowerCase()));
+}
+
+export function convertNote(n) {
+  if (n.list) {
+    const lines = n.body ? [n.body] : [];
+    for (const item of n.items) {
+      for (const file of n.files || []) if (file.rowId === item.id) {
+        file.line = lines.length;
+        file.rowId = null;
+      }
+      lines.push(...item.text.split(/\r\n?|\n/));
+    }
+    n.body = lines.join("\n");
+    n.items = [];
+  } else {
+    n.items = n.body.split(/\r\n?|\n/).map(text => ({...newItem(), text}));
+    for (const file of n.files || []) {
+      file.rowId = n.items[Math.min(file.line || 0,n.items.length - 1)]?.id || null;
+      delete file.line;
+    }
+    n.body = "";
+  }
+  n.list = !n.list;
+  n.kind = "plain";
+}
+
 export const starterTags = [
   ["CrittersRobotsDragons", "CRD"],
   ["Idea", "Idea"],
@@ -134,6 +175,9 @@ export function validateBackup(input) {
       !shortString(tag.name) ||
       !tag.name.trim() ||
       !shortString(tag.label) ||
+      (tag.titleDraft != null && !shortString(tag.titleDraft)) ||
+      (tag.meaning != null && typeof tag.meaning !== "string") ||
+      (tag.loose != null && typeof tag.loose !== "boolean") ||
       !validColor(tag.color) ||
       tag.color == null ||
       tagIds.has(tag.id)
@@ -180,6 +224,7 @@ export function validateBackup(input) {
     const fileIds=new Set();
     for (const f of n.files || []) {
       if (!shortString(f.id) || fileIds.has(f.id) || !shortString(f.name) || typeof f.type !== "string" ||
+          (f.line != null && (!Number.isSafeInteger(f.line) || f.line < 0)) ||
           typeof f.data !== "string" || f.data.length > 29 * 1024 * 1024 ||
           !/^data:[a-z0-9!#$&^_.+\/-]+;base64,[a-zA-Z0-9+/=]*$/i.test(f.data) ||
           (f.rowId != null && !n.items.some(r=>r.id===f.rowId))) throw new Error("The backup contains an invalid attached file.");
