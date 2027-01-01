@@ -1,6 +1,7 @@
 // Local editing sessions travel with the IndexedDB transaction. Keep old text
 // out of portable backups and never copy attachment bytes into earlier versions.
 import { listTypes } from "./model.js";
+import { snapshot } from "./deep.js";
 
 function linesOf(n, tags) {
   const lines = [["Title", n.title]];
@@ -13,6 +14,8 @@ function linesOf(n, tags) {
     if (n.kind === "timestamped" && !row.section)
       text(`${row.stampDate || ""} ${row.stampTime || ""}`);
     text(row.section ? `— ${row.text} —` : `${row.checked ? "☑" : "☐"} ${row.text}`);
+    if (n.kind==="storage" && row.partsText!=null && row.parts)
+      for (const part of row.parts) text(`  ${part.checked?"☑":"☐"} ${part.text}`);
     if (row.section && row.sectionColor)
       lines.push([row.colorBelow ? "Section and rows below" : "Section", row.sectionColor]);
     files(row.id);
@@ -33,7 +36,7 @@ export function createJournal(book, saved = []) {
   // An existing pre-history notebook supplies its initial baseline.
   for (const n of book.notes) {
     if (!versions.get(n.id)?.length)
-      versions.set(n.id, [{time:n.updated, lines:linesOf(n,book.tags)}]);
+      versions.set(n.id, [{time:n.updated, lines:linesOf(n,book.tags),list:snapshot(n)}]);
   }
   const editing = new Set();
   return {
@@ -46,7 +49,7 @@ export function createJournal(book, saved = []) {
         if (editing.has(n.id)) entries.shift();
         if (equal(entries[0]?.lines, lines)) editing.delete(n.id);
         else {
-          entries.unshift({time:Date.now(), lines});
+          entries.unshift({time:Date.now(), lines,list:snapshot(n)});
           editing.add(n.id);
         }
         // Per-note browser quota guard. Keep the latest version even for huge notes.

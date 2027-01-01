@@ -1,4 +1,4 @@
-const CACHE = `sir-knote-${self.registration.scope}-v8`;
+const CACHE = `sir-knote-${self.registration.scope}-v9`;
 const CACHE_PREFIX = `sir-knote-${self.registration.scope}-`;
 const ASSETS = [
   "./",
@@ -7,6 +7,9 @@ const ASSETS = [
   "./app.js",
   "./native-patterns.js",
   "./model.js",
+  "./ledger.js",
+  "./deep.js",
+  "./floating.js",
   "./history.js",
   "./language.js",
   "./storage.js",

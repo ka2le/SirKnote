@@ -4,11 +4,23 @@ The notes-only website version of the Sir Knote Android app. No AI integration. 
 
 ## Use
 
-Create text notes and checklists with the two mint keys. Changes save automatically to IndexedDB on the current browser and device. Pin notes, assign multiple tags, choose colors, attach photos, search, and filter by multiple tags. Lists support sections, section colors, checked items, bulk actions, drag handles and keyboard reordering. Storage lists include item search and numeric box sorting. Shopping lists work as checklists without AI sorting.
+Create text notes and checklists with the two notebook keys. Changes save automatically to IndexedDB on the current browser and device. Pin notes, assign multiple tags, choose colors, attach photos, search, and filter by multiple tags. Lists support sections, section colors, checked items, bulk actions, drag handles and keyboard reordering. Storage lists include item search and numeric box sorting. Shopping lists can sort by store order using local word matches.
 
 The website starts with an empty notebook. The tag catalog follows the Android app. Tags and colors are manual. Notes are not uploaded to a server. Export and import JSON backups from Settings or the overview menu to transfer notes. Import adds separate copies and never overwrites local content. Photos are resized to at most 2000 pixels and stored in the backup. Clearing browser/site data removes local notes; export first.
 
 The service worker caches the app after a successful online visit, so it can reopen offline. Browsers that support installation can add it to the home screen. One writable tab per browser profile prevents accidental concurrent overwrites.
+
+## Notebook update, January 2027
+
+Search shows the matching line or list item with its current checkmark. Open it to see the match, then return to the same results. Closing the editor ends the current typing group. Reopen the note in this session to continue using its Undo and Redo history. The overview keeps its own controls for pinning and ordering.
+
+- Use the chevron on a section to fold it. Checked rows remain accessible. Duplicate checked entries show their sections. Select a heading to edit the name, choose its color, insert a row or delete the heading. Notes, sections and tags have 20 color choices.
+- Storage lists switch between cards and expandable sections in Note options. Edit or check individual contents, use Enter to split and Alt + Up or Down to move a line inside a box. A switch back to cards keeps the same boxes, including repeated numbers.
+- Choose Meals or Pantry as the type of a list. Paste several lines into a new empty item to enter them together. For shopping, create a Store order list of departments or items. Choose the route on the shopping list and tap Sort. The built-in ICA Maxi route is available without setup. Categories use English and Swedish word matches and may miss unfamiliar products.
+- In Note options, Floating note or Floating checklist opens another view of the same editor. Browsers with Document Picture-in-Picture can keep the window above others. Other browsers may open an ordinary popup or another tab. The main tab must stay open.
+- Deep Copy exports the current structured list as JSON, including row metadata. Deep Paste previews a JSON file or text and merges rows into the open list when you apply the changes. A blank untitled checklist can adopt a different list type. Deep transfer covers general, shopping, storage, store order, Meals and Pantry lists. Files stay in the browser. Enable saved versions explicitly to include structured history captured since this update, including deleted text. Deep Paste merges only the current list. Use a notebook backup for attachments. Check exported text before sharing.
+
+The browser edition remains a local notebook. It has no chat or model runtime, cross-app Food, Readwing or Buds connections, Android overlay service, or account sync. Deep Paste is an explicit transfer and keeps unrelated rows. Browser backups preserve the current notebook separately from Android.
 
 ## Fullscreen
 

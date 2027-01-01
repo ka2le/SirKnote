@@ -1,6 +1,6 @@
 // Android equivalents: NoteTools.kt and OverviewOrder.kt. Saved rows remain plain text.
 const storageThemes = [["Jul", ["jul", "christmas"]], ["Påsk", ["påsk", "easter"]], ["Vinter & säsong", ["säsong", "vinter", "skid", "halsduk", "möss", "mössa", "vantar", "season", "winter"]], ["Skor", ["skolåda", "skor", "stöv", "crocs", "shoe"]], ["Barnkläder", ["bebisklä", "barnklä", "kläder bebis", "overall", "pyjamas", "stl", "tjejkläder"]], ["Kläder", ["kläder", "jacka", "tröja", "byxor", "clothes"]], ["Leksaker & böcker", ["leksak", "böck", "barnbö", "babblarna", "brio", "pokemon", "toy", "book"]], ["Bebis & textil", ["bebis", "bärsele", "bröstpump", "spjälsäng", "filt", "gardin", "matta", "handduk"]], ["Kök & hem", ["kök", "kaffe", "pärm", "manual", "sängben", "lägenhet", "matlåda", "kopp"]], ["Verktyg & teknik", ["färg", "målar", "skrivar", "filament", "dator", "robot", "tools", "paint"]], ["Minnen", ["nostalgi", "foto", "gamla saker", "minnen"]]];
-export const storageBox = text => { const m = text.match(/^\s*(\d+(?:\s*\([^)]*\))?)\s*[-–—]\s*([\s\S]*)$/); return m ? {label:m[1], contents:m[2]} : null; };
+export const storageBox = text => { if (text.startsWith(" - ")) return {label:"",contents:text.slice(3)}; const m = text.match(/^\s*(\d+(?:\s*\([^)]*\))?)\s*[-–—]\s*([\s\S]*)$/); return m ? {label:m[1], contents:m[2]} : null; };
 export function storageTheme(text) {
   const lower=text.toLowerCase();
   if(lower.includes('säsongslåda')) return 'Vinter & säsong';

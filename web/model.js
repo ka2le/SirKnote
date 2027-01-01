@@ -7,10 +7,15 @@ export const palette = [
   "#f6a5ae",
   "#ecaa7e",
   "#afc981",
+  "#f18b82", "#e999bd", "#d59de8", "#a5acf5", "#80d0ef", "#60c4b5",
+  "#a7bfaf", "#d0da83", "#f0dea0", "#d5bda1", "#b8bec8", "#8d9ca9",
 ];
 export const listTypes = [
   ["plain", "General", "#afc981"],
   ["shopping", "Shopping", "#ecaa7e"],
+  ["store_order", "Store order", "#ffca79"],
+  ["meals", "Meals", "#f3c653"],
+  ["pantry", "Pantry", "#a9c78d"],
   ["storage", "Storage", "#8fbff7"],
   ["timestamped", "Time stamped", "#7ad6d2"],
 ].map(([kind, name, color]) => ({id:"list-type:" + kind, kind, name, color}));
@@ -50,7 +55,7 @@ export function convertNote(n) {
 }
 
 export const starterTags = [
-  ["CrittersRobotsDragons", "CRD"],
+  ["Projects", "Projects"],
   ["Idea", "Idea"],
   ["Philosophy / Shower Thought", "Phil"],
   ["Work", "Work"],
@@ -214,6 +219,9 @@ export function validateBackup(input) {
         typeof r.checked !== "boolean" ||
         typeof r.section !== "boolean" ||
         !validColor(r.sectionColor) ||
+        (r.parts != null && (!Array.isArray(r.parts) || r.parts.some(p => !p || typeof p.text !== "string" || typeof p.checked !== "boolean"))) ||
+        (r.sourceId != null && !shortString(r.sourceId)) ||
+        (r.checkedAt != null && (!Number.isSafeInteger(r.checkedAt) || r.checkedAt < 0)) ||
         (r.stampDate != null && (typeof r.stampDate !== "string" || r.stampDate.length > 100)) ||
         (r.stampTime != null && (typeof r.stampTime !== "string" || r.stampTime.length > 100))
       )
@@ -254,9 +262,10 @@ export function importBackup(current, imported) {
     if (!existing) current.tags.push({ ...t, id });
   }
   // Copies intentionally get fresh identities: importing cannot overwrite newer local edits.
+  const newIds = new Map(backup.notes.map(n => [n.id,crypto.randomUUID()]));
   for (const n of backup.notes) {
     const rows = new Map(n.items.map(r=>[r.id,crypto.randomUUID()]));
-    current.notes.push({ ...n, id:crypto.randomUUID(), tags:n.tags.map(t=>tagMap.get(t)),
+    current.notes.push({ ...n, id:newIds.get(n.id), storeOrderId:n.storeOrderId==="" ? "" : newIds.get(n.storeOrderId), tags:n.tags.map(t=>tagMap.get(t)),
       items:n.items.map(r=>({...r,id:rows.get(r.id)})),
       photos:n.photos.map(p=>({...p,id:crypto.randomUUID()})),
       files:(n.files||[]).map(f=>({...f,id:crypto.randomUUID(),rowId:f.rowId ? rows.get(f.rowId) : null})) });

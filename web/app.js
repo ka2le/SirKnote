@@ -1,3 +1,6 @@
+import { chooseKind, isFood, tintSection, checkedLabel, sections, populated, contents, editContents, checkItem, excerpt, standardRoute, sortShopping } from "./ledger.js";
+import { previewPaste, deepCopy, transferable } from "./deep.js";
+import { floatingEditor } from "./floating.js";
 import { storageBox, storageTheme, sortNotes, sortChoices } from "./native-patterns.js";
 import { ui, lang, chooseLanguage, themeLabel } from "./language.js";
 import { createJournal, diffLines } from "./history.js";
@@ -33,7 +36,11 @@ const tool = (name, label, action, extra = "") =>
   `<button type="button" class="tool" aria-label="${esc(ui(label))}" title="${esc(ui(label))}" data-action="${action}" ${extra}>${icon(name)}</button>`;
 const menuAction = (label, action, name, danger = false) =>
   `<button type="button" data-action="${action}" class="${danger ? "danger" : ""}">${name ? icon(name) : ""}${esc(ui(label))}</button>`;
+const floating = floatingEditor(app, () => current(), notify);
 let journal;
+const visits = new Map(), folds = new Set();
+let searchOrder, matchObserver;
+
 let book,
   openId = null,
   query = "",
@@ -183,7 +190,7 @@ function undo() {
   const previous = undoStack.pop();
   if (!previous) return;
   redoStack.push({ book: structuredClone(book), openId });
-  book = previous.book;
+  book = structuredClone(previous.book);
   openId = previous.openId;
   undoGroup = "";
   persist();
@@ -195,7 +202,7 @@ function redo() {
   const next = redoStack.pop();
   if (!next) return;
   undoStack.push({ book: structuredClone(book), openId });
-  book = next.book;
+  book = structuredClone(next.book);
   openId = next.openId;
   undoGroup = "";
   persist(); setHash(); renderAll();
@@ -370,7 +377,12 @@ function restoreNavigation() {
 function go(id, focus = false, fromHistory = false) {
   if (openId && openId !== id) {
     journal.checkpoint(book,true);
-    // Keep an editor's Undo and Redo scoped to that editor.
+    // Reopening starts another typing group while keeping only this note's edits.
+    const saveSteps = stack => stack.filter(step => step.openId === openId)
+      .map(step => step.book.notes.find(n => n.id === openId)).filter(Boolean);
+    visits.delete(openId);
+    visits.set(openId,{undo:saveSteps(undoStack),redo:saveSteps(redoStack),last:current()});
+    if (visits.size>12) visits.delete(visits.keys().next().value);
     undoStack = [];
     redoStack = [];
     $("#toast").classList.remove("visible");
@@ -384,8 +396,14 @@ function go(id, focus = false, fromHistory = false) {
   if (!openId) overviewScroll = $(".notes-scroll")?.scrollTop ?? overviewScroll;
   // Android NotesController.open keeps history only for the note being opened.
   if (id && id !== openId) {
-    undoStack = undoStack.filter(step => step.openId === id);
-    redoStack = redoStack.filter(step => step.openId === id);
+    const visit = visits.get(id), target = book.notes.find(n=>n.id===id);
+    const restore = stack => (stack || []).filter(snapshot => snapshot.tags.every(tag => book.tags.some(t=>t.id===tag)))
+      .map(snapshot => ({openId:id,book:{...book,notes:book.notes.map(n=>n.id===id ? {...snapshot,overviewOrder:target.overviewOrder} : n)}}));
+    const valid = visit && visit.last?.updated === target?.updated && visit.last?.pinned === target?.pinned &&
+      JSON.stringify(visit.last?.tags) === JSON.stringify(target?.tags);
+    undoStack = valid ? restore(visit.undo) : [];
+    redoStack = valid ? restore(visit.redo) : [];
+    visits.delete(id);
     undoGroup = "";
   }
   openId = id;
@@ -393,6 +411,7 @@ function go(id, focus = false, fromHistory = false) {
   themeFilter = null;
   if (!fromHistory) setHash();
   renderAll();
+  if (id && !focus && query.trim()) revealMatch();
   if (id && focus) {
     const field = current().list ? $(".row-text") : $(".note-body");
     field?.focus();
@@ -405,7 +424,7 @@ function create(list) {
   n.tags = filters.filter(id => book.tags.some(t => t.id === id));
   const types = listTypes.filter(t => filters.includes(t.id));
   if (list && types.length === 1) {
-    n.kind = types[0].kind;
+    chooseKind(n,types[0].kind);
     if (n.kind === "timestamped") stampRows(n);
     if (n.kind === "storage") n.items[0].text = storagePrefix(n);
   }
@@ -415,33 +434,126 @@ function create(list) {
 function displayHeading(n) {
   return n.title.trim() || n.body.trim() || n.items.some(r => r.text.trim()) ? heading(n) : ui(heading(n));
 }
+const containsQuery = text => !!query.trim() && text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+function marked(text) {
+  const needle=query.trim();
+  if (!needle) return esc(text);
+  const index=text.toLocaleLowerCase().indexOf(needle.toLocaleLowerCase());
+  if (index<0) return esc(text);
+  return esc(text.slice(0,index))+"<mark>"+esc(text.slice(index,index+needle.length))+"</mark>"+esc(text.slice(index+needle.length));
+}
+
+function revealMatch() {
+  const n=current();
+  if (!n) return;
+  const row=n.items.find(r=>containsQuery(r.text));
+  if (row && !containsQuery(n.title)) {
+    const parent=sections(n.items).parents.get(row.id);
+    if (folds.delete(parent) || folds.delete(row.id)) renderAll();
+  }
+  const field=containsQuery(n.title) ? $(".note-title") :
+    row ? [...document.querySelectorAll(`[data-row="${row.id}"] textarea`)].find(el=>containsQuery(el.value)) :
+    containsQuery(n.body) ? $(".note-body") : null;
+  if (!field) return;
+  const start=field.value.toLocaleLowerCase().indexOf(query.trim().toLocaleLowerCase());
+  const end=start+query.trim().length;
+  field.setSelectionRange(start,end);
+  // A read-only mirror shows the highlight without focusing a text field or opening the keyboard.
+  const mirror=document.createElement("div"), style=getComputedStyle(field);
+  for (const prop of ["font","lineHeight","letterSpacing","padding","whiteSpace","overflowWrap","wordBreak","textTransform"])
+    mirror.style[prop]=style[prop];
+  mirror.className="search-mirror";
+  mirror.innerHTML=marked(field.value);
+  const place=()=>{
+    if (!field.isConnected) return;
+    mirror.style.width=field.clientWidth+"px";
+    mirror.style.top=field.offsetTop+"px"; mirror.style.left=field.offsetLeft+"px";
+  };
+  if (!field.offsetParent) return;
+  field.offsetParent.append(mirror); place();
+  field.classList.add("mirrored");
+  const observer=matchObserver=new ResizeObserver(place); observer.observe(field);
+  field.addEventListener("focus",()=>{field.classList.remove("mirrored"); mirror.remove(); observer.disconnect();},{once:true});
+  $("mark",mirror)?.scrollIntoView({block:"center"});
+}
+
 function tile(n) {
-  const rows = n.items.filter(r => !r.section && (r.text.trim() || n.files?.some(f => f.rowId === r.id)));
-  const preview = n.list
-    ? rows
-        .filter((r) => !r.checked)
-        .map((r) => r.text.trim())
-        .join("  ·  ")
-    : n.body.trim();
-  const fallback = n.files?.[0]?.name || rows[0]?.text || displayHeading(n);
-  return `<button type="button" class="tile${selecting && selectedNotes.has(n.id) ? " selecting-selected" : ""}${n.color ? " colored" : ""}${openId === n.id ? " selected" : ""}" ${n.color ? `style="--accent:${n.color}"` : ""} data-action="open" data-id="${n.id}" aria-label="${ui(selecting ? "Select" : "Open")} ${esc(displayHeading(n))}" ${selecting ? `role="checkbox" aria-checked="${selectedNotes.has(n.id)}"` : ""} ${openId === n.id ? 'aria-current="true"' : ""}>
-    <span class="tile-head"><span class="${n.title.trim() ? "tile-title" : `tile-content${n.list ? " list-content" : ""}`}">${esc(n.title.trim() || preview || fallback)}</span>${selecting ? `<span class="selection-tick" aria-hidden="true"><span class="ledger-tick${selectedNotes.has(n.id) ? " checked" : ""}">${selectedNotes.has(n.id) ? icon("check") : ""}</span></span>` : ""}${n.pinned ? icon("pin") : ""}</span>
-    ${n.title.trim() && preview ? `<span class="preview${n.list ? " list-preview" : ""}">${esc(preview)}</span>` : ""}
-    ${
-      n.photos.length
-        ? `<span class="tile-photos">${n.photos
-            .slice(0, 2)
-            .map(
-              (p) =>
-                `<img src="${p.data}" alt="${esc(p.name)}" loading="lazy">`,
-            )
-            .join("")}</span>`
-        : ""
-    }
-    <span class="tile-meta"><span class="mono">${esc(date(n.updated).toUpperCase())}${n.list && rows.length ? ` · ${rows.filter((r) => r.checked).length}/${rows.length}` : ""}</span>${catalog(book.tags).filter(t => hasTag(n,t))
-      .map(tagLabel)
-      .join("")}</span>
+  const rows=n.items.filter(r=>populated(n,r)), hit=n.items.find(r=>containsQuery(r.text));
+  const open=rows.filter(r=>!r.checked);
+  const previewRows = hit ? [hit] : (open.length ? open : rows).slice(0,n.title.trim()?4:5);
+  const fallback=n.files?.find(f=>containsQuery(f.name))?.name || n.files?.[0]?.name || "";
+  const text=n.list ? fallback : n.body.trim() || fallback;
+  const labels=catalog(book.tags).filter(t=>hasTag(n,t));
+  const title=n.title.trim() || (!text && !previewRows.length && !n.photos.length ? displayHeading(n) : "");
+  const state=hit && !hit.section ? ui(hit.checked?"Checked item":"Unchecked item")+", "+hit.text : "";
+  return `<button type="button" class="tile${selecting && selectedNotes.has(n.id) ? " selecting-selected" : ""}${n.color ? " colored" : ""}" ${n.color ? `style="--accent:${n.color}"` : ""} data-action="open" data-id="${n.id}" aria-label="${ui(selecting ? "Select" : "Open")} ${esc(displayHeading(n))}${state ? ", "+esc(state) : ""}" ${selecting ? `role="checkbox" aria-checked="${selectedNotes.has(n.id)}"` : ""}>
+    <span class="tile-head">${title ? `<span class="tile-title" data-title="${esc(title)}">${marked(excerpt(title,query,22))}</span>` : ""}${selecting ? `<span class="selection-tick" aria-hidden="true"><span class="ledger-tick${selectedNotes.has(n.id) ? " checked" : ""}">${selectedNotes.has(n.id) ? icon("check") : ""}</span></span>` : ""}</span>
+    ${previewRows.length ? `<span class="ledger-preview${hit?" matched":""}${open.length===1?" single":""}">${previewRows.map(r=>
+      `<span class="ledger-line">${r.section?"":`<span class="ledger-tick${r.checked ? " checked":""}">${r.checked?icon("check"):""}</span>`}<span>${marked(excerpt(r.text || n.files?.find(f=>f.rowId===r.id)?.name || "",query,24))}</span></span>`).join("")}</span>`
+      : text ? `<span class="preview">${marked(excerpt(text,query,56))}</span>` : ""}
+    ${n.photos.length ? `<span class="tile-photos">${n.photos.slice(0,2).map(p=>`<img src="${p.data}" alt="${esc(p.name)}" loading="lazy">`).join("")}</span>` : ""}
+    <span class="tile-meta">${labels.map(tagLabel).join("")}
+      <span class="mono">${n.pinned?icon("pin"):""}${esc(date(n.updated).toUpperCase())}${n.list && rows.length ? `<span>${rows.filter(r=>r.checked).length}/${rows.length}</span>` : ""}</span>
+    </span>
   </button>`;
+}
+
+// Refit only headings that actually collide in this view. The complete title
+// remains the button label and the editable value never changes.
+function fitTitles() {
+  const elements=[...document.querySelectorAll("#workspace .tile-title")];
+  const canvas=document.createElement("canvas").getContext("2d");
+  const groups=new Map();
+  for (const el of elements) {
+    const title=el.dataset.title;
+    const style=getComputedStyle(el);
+    canvas.font=style.font;
+    const width=el.clientWidth-2;
+    const words=title.split(/\s+/);
+    const fit=text=>{
+      let line="", lines=1;
+      for (const word of text.split(/\s+/)) {
+        if (canvas.measureText(word).width>width) return false;
+        const next=line?line+" "+word:word;
+        if (canvas.measureText(next).width>width) { lines++; line=word; } else line=next;
+      }
+      return lines<=2;
+    };
+    if (fit(title)) {el.innerHTML=marked(title); continue;}
+    let prefix="";
+    for (const word of words) {
+      const next=prefix ? prefix+" "+word : word;
+      if (!fit(next+"…")) break;
+      prefix=next;
+    }
+    const group=groups.get(prefix)||[];
+    group.push({el,title,words,fit});
+    groups.set(prefix,group);
+  }
+  for (const group of groups.values()) {
+    const titles=new Set(group.map(x=>x.title));
+    for (const {el,title,words,fit} of group) {
+      const hit=words.findIndex(containsQuery);
+      if (titles.size<2 && hit<0) {el.innerHTML=marked(title); continue;}
+      const unique=words.findIndex(word=>[...titles].filter(t=>t.split(/\s+/).includes(word)).length===1);
+      const end=hit>=0?hit:words.length-1;
+      let start=end;
+      while (start>0 && fit("…"+words.slice(start-1,end+1).join(" "))) start--;
+      let label=(start?"…":"")+words.slice(start,end+1).join(" ");
+      if (unique>=0 && (unique<start || unique>end)) {
+        const first=words[Math.min(unique,end)], last=words[Math.max(unique,end)];
+        if (fit(first+" … "+last)) label=first+" … "+last;
+      }
+      if (!containsQuery(title) || containsQuery(label)) el.innerHTML=marked(label);
+    }
+  }
+  for (const el of document.querySelectorAll(".ledger-preview.single:not(.matched)")) {
+    const row=$(".ledger-line",el);
+    row.style.maxHeight=""; row.classList.remove("wrap");
+    const footer=el.nextElementSibling;
+    const room=footer.offsetTop-row.offsetTop-8;
+    if (room>=row.offsetHeight*2) { row.style.maxHeight=room+"px"; row.classList.add("wrap"); }
+  }
 }
 function clearSelection() {
   if(selectedNotes.size) selectionNotice=true;
@@ -455,8 +567,12 @@ function selectionControls() {
 function renderGrid() {
   if (openId) return;
   const tags = catalog(book.tags).filter(t => filters.includes(t.id));
-  const visible = sortNotes(book.notes, book.sort).filter(n =>
-    tags.every(t => hasTag(n,t)) && matches(n, query, []));
+  const ordered=sortNotes(book.notes,book.sort);
+  if (!query.trim()) searchOrder=null;
+  else if (!searchOrder) searchOrder=new Map(ordered.map((n,i)=>[n.id,i]));
+  const visible=ordered.filter(n=>tags.every(t=>hasTag(n,t)) && (matches(n,query,[]) ||
+    catalog(book.tags).some(t=>hasTag(n,t) && containsQuery(t.kind?ui(t.name):t.name))));
+  if (searchOrder) visible.sort((a,b)=>(searchOrder.get(a.id)??-1)-(searchOrder.get(b.id)??-1));
   const visibleIds=new Set(visible.map(n=>n.id));
   for(const id of selectedNotes) if(!visibleIds.has(id)) {selectedNotes.delete(id);selectionNotice=true;}
   const selection=$(".selection-controls");
@@ -466,7 +582,8 @@ function renderGrid() {
   grid.innerHTML = visible.length
     ? `<div class="note-grid">${visible.map(tile).join("")}</div>`
     : `<div class="empty"><span class="bowtie">${icon("bowtie")}</span><span>${ui(book.notes.length ? "Nothing matches" : "Nothing written yet")}</span></div>`;
-
+  $(".overview-search").classList.toggle("filtered", !!(query.trim() || filters.length));
+  fitTitles();
 }
 function filterItems() {
   const groups = new Map([["List types",[]],["Configured tags",[]],["Loose tags",[]]]);
@@ -485,13 +602,14 @@ function filterItems() {
 function searchControls() {
   return `<div class="search overview-search"><input type="search" id="search" placeholder="${ui("Search")}" aria-label="${ui("Search notes")}" value="${esc(query)}" autocomplete="off">${tool("close", "Clear search", "clear-search", query ? "" : "hidden")}
     <details class="menu filter-menu"><summary class="text-tool ${filters.length ? "active" : ""}" aria-label="${ui("Filter notes")}">${filters.length ? `Filter · ${filters.length}` : ui("Filter")}</summary><div class="menu-panel"><input id="filter-search" type="search" placeholder="${ui("Find tag")}" aria-label="${ui("Find tag")}" value="${esc(filterQuery)}"><div id="filter-items">${filterItems()}</div></div></details>
-    <details class="menu"><summary class="text-tool" aria-label="${ui("Sort notes")}">${icon("sort")}${ui("Sort")}</summary><div class="menu-panel">${sortChoices.map(([value,label])=>`<button type="button" data-action="sort-overview" data-sort="${value}" role="menuitemradio" aria-checked="${(book.sort||"manual")===value}">${esc(ui(label))}${(book.sort||"manual")===value ? icon("check") : ""}</button>`).join("")}</div></details></div>`;
+    <details class="menu"><summary class="text-tool" aria-label="${ui("Sort notes")}">${icon("sort")}</summary><div class="menu-panel">${sortChoices.map(([value,label])=>`<button type="button" data-action="sort-overview" data-sort="${value}" role="menuitemradio" aria-checked="${(book.sort||"manual")===value}">${esc(ui(label))}${(book.sort||"manual")===value ? icon("check") : ""}</button>`).join("")}</div></details></div>`;
 }
 function storageFilters(n) {
   const themes = [...new Set(n.items.filter(r=>!r.section).map(r=>storageTheme(r.text)))];
   return `<nav class="tags storage-themes" aria-label="${ui("Box themes")}"><button class="tag-tab ${!themeFilter?"active":""}" data-action="storage-theme" aria-pressed="${!themeFilter}">${ui("All")}</button>${themes.map(t=>`<button class="tag-tab ${themeFilter===t?"active":""}" data-action="storage-theme" data-theme="${esc(t)}" aria-pressed="${themeFilter===t}">${esc(themeLabel(t))}</button>`).join("")}</nav>`;
 }
 function renderAll() {
+  matchObserver?.disconnect();
   const validFilters = catalog(book.tags);
   filters = filters.filter(id => validFilters.some(t => t.id === id));
   if (renderedNoteId && $(".editor-scroll")) editorScrolls.set(renderedNoteId, $(".editor-scroll").scrollTop);
@@ -515,41 +633,154 @@ function renderAll() {
   document.querySelectorAll("textarea").forEach(resize);
   if (openId) $(".editor-scroll").scrollTop = editorScrolls.get(openId) || 0;
   renderedNoteId = openId;
+  floating.render();
 }
+function routes() {
+  const personal=book.notes.filter(n=>n.list && n.kind==="store_order");
+  return [...personal.map(n=>({id:n.id,name:displayHeading(n),items:n.items.filter(r=>r.text.trim()).map(r=>r.text)})),
+    {id:"",name:"ICA Maxi · "+ui("Built-in"),items:standardRoute}];
+}
+function shoppingChoice(n) {
+  const options=routes();
+  if (options.length<2) return "";
+  return `<label class="route">${ui("Store order")}<select id="route" aria-label="${ui("Select store order")}">${options.map(r=>`<option value="${r.id}" ${r.id===(n.storeOrderId??(options.length===2?options[0].id:""))?"selected":""}>${esc(r.name)}</option>`).join("")}</select></label>`;
+}
+function transfer(copy) {
+  if(copy) journal.checkpoint(book,true);
+  const versions=journal.entries(openId).filter(v=>v.list);
+  showDialog(copy?"Deep Copy":"Deep Paste",`
+    ${copy?`<p>${ui("Includes row metadata. Files stay here.")}</p>${versions.length>1?`<label class="radio-row"><input type="checkbox" id="include-history">${ui("Include saved versions (@1), even removed text",versions.length)}</label>`:""}`:""}
+    <textarea id="transfer" rows="5" spellcheck="false" aria-label="${copy?"Deep Copy":ui("Paste a list")}" ${copy?"readonly":""}>${copy?esc(deepCopy(current())):""}</textarea>
+    <p id="transfer-error" class="danger" role="alert"></p>
+    <div class="dialog-actions">${copy?
+      `<button class="button" data-action="save-transfer">${ui("Save JSON file")}</button><button class="button primary" data-action="copy-transfer">${ui("Copy")}</button>` :
+      `<input type="file" id="list-file" accept=".json,application/json" hidden><button class="button" data-action="open-transfer">${ui("Open JSON file")}</button><button class="button primary" data-action="preview-transfer">${ui("Review changes")}</button>`}
+    </div><div id="review"></div>`,{type:"transfer",id:openId});
+  $("#transfer").focus();
+}
+function reviewTransfer() {
+  const dest=$("#review");
+  dest.innerHTML=""; $("#transfer-error").textContent="";
+  try {
+    const n=current(), plan=previewPaste(n,$("#transfer").value);
+    const before=new Map(n.items.map(r=>[r.id,r]));
+    const lines=plan.after.items.filter(r=>JSON.stringify(before.get(r.id))!==JSON.stringify(r));
+    dialogContext.plan=plan; dialogContext.before=structuredClone(n);
+    dest.innerHTML=`<h3>${esc(displayHeading(plan.after))}</h3><p>${ui("@1 added · @2 updated",plan.added,plan.changed)}</p>
+      <div class="transfer-diff">${lines.map(r=>`<p>${before.has(r.id)?`<del>${esc(before.get(r.id).text)}</del> `:""}${r.section?"— ":r.checked?"☑ ":"☐ "}${esc(r.text)}</p>`).join("")}</div>
+      <button class="button primary" data-action="apply-transfer">${ui("Apply changes")}</button>`;
+    dest.scrollIntoView({block:"nearest"});
+  } catch (error) { $("#transfer-error").textContent=ui(error.message); }
+}
+
+
 function editor(n) {
-  return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : n.kind === "timestamped" ? tool("sort", "Sort oldest first", "sort-timestamps") : ""}<span class="space"></span>${tool("copy", n.list ? "Copy list" : "Copy note", "copy")}${tool("folder", "Attach files", "photos")}
+  return `<header class="editor-toolbar">${tool("back", "Save and return to notes", "back")}${n.kind === "shopping" ? tool("sort","Sort by store order","shop-sort") : n.kind === "storage" ? tool("sort", "Sort by box number", "sort-number") : n.kind === "timestamped" ? tool("sort", "Sort oldest first", "sort-timestamps") : ""}<span class="space"></span>${tool("copy", n.list ? "Copy list" : "Copy note", "copy")}${tool("attach", "Attach files", "photos")}
     <details class="menu"><summary class="tool" aria-label="${ui("Note options")}" title="${ui("Note options")}">${icon("more")}</summary><div class="menu-panel">
+    ${n.kind==="storage"?menuAction(n.boxSections?"Show boxes as cards":"Show boxes as sections","box-mode"):""}
+    ${menuAction(n.list?"Floating checklist":"Floating note","floating")}
+    ${transferable(n)?menuAction("Deep Copy","deep-copy")+menuAction("Deep Paste","deep-paste"):""}
     ${menuAction(n.list ? "Convert to note" : "Convert to list", "convert", n.list ? "note" : "list")}
     ${n.items.some(r => r.section) ? menuAction("Sections","sections","divider") : ""}
-    ${n.list ? (n.items.some(r=>!r.section && r.checked) ? menuAction("Uncheck all", "uncheck-all", "uncheck") : "") + `<button type="button" data-action="delete-checked" class="danger" ${n.items.some(r=>!r.section && r.checked) ? "" : `disabled title="${ui("Check an item to delete checked items")}"`}>${ui("Delete all checked")}</button>` + (n.items.some(r=>!r.section && !r.checked) ? menuAction("Check all", "check-all", "check") : "") + "<hr>" : ""}
+    ${n.list ? (hasChecks(n) ? menuAction("Uncheck all", "uncheck-all", "uncheck") : "") + `<button type="button" data-action="delete-checked" class="danger" ${hasChecks(n) ? "" : `disabled title="${ui("Check an item to delete checked items")}"`}>${ui("Delete all checked")}</button>` + (n.items.some(r=>!r.section && !r.checked) ? menuAction("Check all", "check-all", "check") : "") + "<hr>" : ""}
     ${menuAction(n.pinned ? "Unpin" : "Pin", "pin", "pin")}${menuAction("History","history","history")}<hr>${menuAction("Delete", "delete-note", "trash", true)}<hr>${fullscreenControl()}</div></details></header>
     <div class="editor-scroll${n.kind === "storage" ? " storage" : ""}">
       <div class="editor-heading"><div class="title-line"><textarea class="note-title" rows="1" placeholder="${ui("Title")}" aria-label="${ui("Title")}" data-field="title" spellcheck="true">${esc(n.title)}</textarea>${tool("edit", n.list ? "Edit list" : "Edit note", "note-tags")}</div>
-        <button type="button" class="meta-edit" data-action="note-tags" aria-label="${ui(n.list ? "Edit tags, color and list type" : "Edit tags and color")}">${icon("tag")}${n.color ? `<span class="color-chip" style="--accent:${n.color}"></span>` : ""}${catalog(book.tags).filter(t => hasTag(n,t))
+        <button type="button" class="meta-edit" data-action="note-tags" aria-label="${ui(n.list ? "Edit tags, color and list type" : "Edit tags and color")}">${n.color ? `<span class="color-chip" style="--accent:${n.color}"></span>` : ""}${catalog(book.tags).filter(t => hasTag(n,t))
           .map(tagLabel)
           .join("")}${n.pinned ? icon("pin") : ""}</button></div>
-      ${n.list ? `${n.kind === "storage" ? `<div class="search list-search">${icon("search")}<input type="search" id="list-search" aria-label="${ui("Search boxes")}" placeholder="${ui("Search boxes")}" value="${esc(listQuery)}"><span class="box-summary mono" ${listQuery ? "hidden" : ""}>${n.items.filter(r=>!r.section && storageBox(r.text)).length} ${ui("boxes")} · ${n.items.filter(r=>!r.section && storageBox(r.text)?.contents.toUpperCase().includes("MER PLATS")).length} ${ui("with room")}</span></div>${storageFilters(n)}` : ""}<div class="list-rows">${renderRows(n)}</div>` : `<textarea class="note-body" aria-label="${ui("Write")}" placeholder="${ui("Write…")}" data-field="body" spellcheck="true">${esc(n.body)}</textarea>`}
+      ${n.list ? `${n.kind==="shopping"?shoppingChoice(n):""}${n.kind === "storage" ? `<div class="search list-search">${icon("search")}<input type="search" id="list-search" aria-label="${ui("Search boxes")}" placeholder="${ui("Search boxes")}" value="${esc(listQuery)}"><span class="box-summary mono" ${listQuery ? "hidden" : ""}>${n.items.filter(r=>!r.section && storageBox(r.text)).length} ${ui("boxes")} · ${n.items.filter(r=>!r.section && storageBox(r.text)?.contents.toUpperCase().includes("MER PLATS")).length} ${ui("with room")}</span></div>${storageFilters(n)}` : ""}<div class="list-rows">${renderRows(n)}</div>` : `<textarea class="note-body" aria-label="${ui("Write")}" placeholder="${ui("Write…")}" data-field="body" spellcheck="true">${esc(n.body)}</textarea>`}
       ${attachmentRows(n,null)}<div class="photos">${n.photos.map((p) => `<button class="photo" type="button" data-action="photo" data-id="${p.id}" aria-label="${ui("View")} ${esc(p.name)}"><img src="${p.data}" alt="${esc(p.name)}" loading="lazy"></button>`).join("")}</div>
     </div><div class="blank-switch" ${hasContent(n) ? "hidden" : ""}>${tool(n.list ? "note" : "list", n.list ? "Switch to note" : "Switch to list", "switch-blank")}</div><div class="bottom-undo" aria-label="${ui("Edit history")}">${historyTools()}</div>`;
 }
+function hasChecks(n) {
+  return n.items.some(r => !r.section && (r.checked || n.kind==="storage" && n.boxSections && contents(r).some(p=>p.checked)));
+}
+function refreshChecked() {
+  const note=current();
+  if (!note) return;
+  const {duplicates}=sections(note.items);
+  const rows=new Map(note.items.map(r=>[r.id,r]));
+  const checked=[];
+  for(const el of document.querySelectorAll(".list-rows > .checked[data-row]")) {
+    const id=el.dataset.row;
+    if (!rows.has(id)) continue;
+    checked.push(rows.get(id));
+    const label=$(".duplicate-section",el);
+    if (label) label.textContent=(duplicates.get(id)||"") + (note.kind==="shopping" && rows.get(id).checkedAt?" · "+date(rows.get(id).checkedAt):"");
+  }
+  const heading=$(".completed-label");
+  if (heading) heading.textContent=checkedLabel(note,checked);
+}
+function foldButton(row,count) {
+  const closed=folds.has(row.id);
+  const label=closed?"Expand section":"Collapse section";
+  return `<button type="button" class="tool fold" data-action="fold" data-id="${row.id}" aria-expanded="${!closed}" aria-label="${ui(label)} ${esc(row.text)}">${closed ? `<span class="mono">${count}</span>`:""}${icon("chevron")}</button>`;
+}
+function partList(row) {
+  return contents(row).map((part,i)=>{
+    const attrs=`data-id="${row.id}" data-part="${i}"`;
+    return `<div class="list-row box-part${part.checked?" checked":""}">
+      <label class="check-wrap"><input type="checkbox" data-field="part-check" ${attrs} ${part.checked?"checked":""} aria-label="${ui(part.checked?"Uncheck":"Check")} ${esc(part.text)}"></label>
+      <textarea class="row-text" rows="1" data-field="part" ${attrs} aria-label="${ui("List item")}" placeholder="${ui("Item")}">${esc(part.text)}</textarea>
+      ${tool("close","Delete item","remove-part",attrs).replace('class="tool"', 'class="tool row-remove"')}
+    </div>`;
+  }).join("") + tool("plus","Add to box","add-part",`data-id="${row.id}"`);
+}
+function editPart(id,i,action,start,end) {
+  let index=i, cursor=0;
+  editNote(n=>{
+    const row=n.items.find(r=>r.id===id);
+    folds.delete(id);
+    editContents(row, items=>{
+      const part=items[i];
+      if (action==="add") {index=items.length; items.push({text:"",checked:false});}
+      else if (action==="remove") items.splice(i,1);
+      else if (action==="split") {
+        items.splice(++index,0,{text:part.text.slice(end),checked:part.checked});
+        part.text=part.text.slice(0,start);
+      } else if (action==="join") {
+        cursor=items[--index].text.length;
+        items[index].text+=part.text; items.splice(i,1);
+      } else {
+        const to=i+(action==="up"?-1:1);
+        if (items[to]) { index=to; items.splice(to,0,items.splice(i,1)[0]); }
+      }
+    });
+  });
+  const field=$(`[data-field="part"][data-id="${id}"][data-part="${index}"]`);
+  field?.focus(); field?.setSelectionRange(cursor,cursor);
+}
 function renderRows(n) {
+  const {parents,counts,duplicates}=sections(n.items);
   const colors = new Map(); let inherited = null;
   for (const r of n.items) {
     if(r.section) inherited = r.colorBelow ? r.sectionColor : null;
-    colors.set(r.id, r.section ? r.sectionColor : inherited);
+    colors.set(r.id, r.section || (n.kind==="storage" && r.sectionColor) ? r.sectionColor : inherited);
   }
-  const matchesRow = r => r.section || (r.text.toLocaleLowerCase().includes(listQuery.toLocaleLowerCase()) && (!themeFilter || storageTheme(r.text)===themeFilter));
-  const rows = n.items.filter(matchesRow);
+  const expanded=r=>n.kind==="storage" && n.boxSections && !r.section && storageBox(r.text);
+  const rows=n.items.filter(r=>r.section || (r.checked || !folds.has(parents.get(r.id)) || listQuery) &&
+    r.text.toLocaleLowerCase().includes(listQuery.toLocaleLowerCase()) && (!themeFilter || storageTheme(r.text)===themeFilter));
   const rowHTML = r => {
-    const color = colors.get(r.id), box = n.kind==='storage' && !r.section ? storageBox(r.text) : null;
-    const grip = `<button type="button" class="grip" draggable="true" data-action="row-order" data-id="${r.id}" title="${ui("Reorder item. Alt + Up or Down also moves it.")}" aria-label="${ui("Reorder")} ${esc(r.text || (r.section ? "section" : "item"))}">${icon("grip")}</button>`;
-    const check = r.section ? "" : `<label class="check-wrap"><input type="checkbox" data-field="checked" data-id="${r.id}" aria-label="${ui(r.checked ? "Uncheck" : "Check")} ${esc(r.text || "item")}" ${r.checked ? "checked" : ""}></label>`;
-    const field = box ? `<textarea rows="1" class="box-number${box.label.length>3?" long":""}" data-field="box-label" data-id="${r.id}" aria-label="${ui("Box number")}">${esc(box.label)}</textarea><div class="box-content"><textarea rows="1" class="row-text" data-field="box-contents" data-id="${r.id}" aria-label="${ui("Contents")}" placeholder="${ui("Contents")}" spellcheck="true">${esc(box.contents)}</textarea><span class="box-theme mono">${esc(themeLabel(storageTheme(r.text)))}</span></div>` : `<textarea rows="1" class="row-text" data-field="row" data-id="${r.id}" aria-label="${ui(r.section ? "Section name" : "List item")}" placeholder="${ui(r.section ? "Section name" : "Item")}" spellcheck="true">${esc(r.text)}</textarea>`;
-    return `<div class="list-row${r.section ? " section" : ""}${r.checked ? " checked" : ""}${box ? " box-row" : ""}" data-row="${r.id}" ${color ? `style="--accent:${color};--row-bg:color-mix(in srgb,${color} 10%,transparent)"` : ""}>${grip}${check}${n.kind === "timestamped" && !r.section ? stampFields(r) : ""}${field}${r.section ? tool("settings", "Section settings", "section-settings", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-settings"') : ""}${tool("close", r.section ? "Delete section" : "Delete item", "remove-row", `data-id="${r.id}"`).replace('class="tool"', 'class="tool row-remove"')}</div>${attachmentRows(n,r.id)}`;
+    const color=colors.get(r.id), box=n.kind==="storage" && !r.section ? storageBox(r.text):null;
+    const isBox=!!expanded(r), section=r.section || isBox;
+    const attrs=`data-id="${r.id}"`;
+    const grip=`<button type="button" class="grip" draggable="true" data-action="row-order" ${attrs} title="${ui("Reorder item. Alt + Up or Down also moves it.")}" aria-label="${ui("Reorder")} ${esc(r.text || (r.section ? "section" : "item"))}">${icon("grip")}</button>`;
+    const check=section ? "" : `<label class="check-wrap"><input type="checkbox" data-field="checked" ${attrs} aria-label="${ui(r.checked ? "Uncheck" : "Check")} ${esc(r.text || "item")}" ${r.checked ? "checked" : ""}></label>`;
+    const number=box?`<textarea rows="1" class="box-number${box.label.length>3?" long":""}" data-field="box-label" ${attrs} aria-label="${ui("Box number")}">${esc(box.label)}</textarea>`:"";
+    const field=box ? number+(isBox?"":`<div class="box-content"><textarea rows="1" class="row-text" data-field="box-contents" ${attrs} aria-label="${ui("Contents")}" placeholder="${ui("Contents")}" spellcheck="true">${esc(box.contents)}</textarea><span class="box-theme mono">${esc(themeLabel(storageTheme(r.text)))}</span></div>`)
+      : `<div class="item-text"><textarea rows="1" class="row-text" data-field="row" ${attrs} aria-label="${ui(r.section ? "Section name" : "List item")}" placeholder="${ui(r.section ? "Section name" : "Item")}" spellcheck="true">${esc(r.text)}</textarea>${r.checked ? `<span class="duplicate-section">${esc(duplicates.get(r.id))}${n.kind==="shopping" && r.checkedAt ? ` · ${esc(date(r.checkedAt))}` : ""}</span>`:""}</div>`;
+    const style=color ? `style="--accent:${color};--row-bg:color-mix(in srgb,${color} 10%,transparent)"`:"";
+    const tools=section ? tool("settings","Section settings","section-settings",attrs).replace('class="tool"', 'class="tool row-settings"') + (isBox ? "" : tool("plus","Add item here","add-here",attrs).replace('class="tool"', 'class="tool add-here"')) : "";
+    const remove=tool("close", r.section ? "Delete section" : "Delete item","remove-row",attrs).replace('class="tool"', 'class="tool row-remove"');
+    const fold=section?foldButton(r,isBox ? contents(r).length : counts.get(r.id)):"";
+    return `<div class="list-row${section ? " section" : ""}${r.checked && !isBox ? " checked" : ""}${box && !isBox ? " box-row" : ""}" data-row="${r.id}" ${style}>${grip}${check}${n.kind === "timestamped" && !r.section ? stampFields(r) : ""}${field}${tools}${remove}${fold}</div>${isBox && (!folds.has(r.id) || listQuery)? `<div class="box-children" ${r.sectionColor && r.colorBelow ? `style="--row-bg:color-mix(in srgb,${r.sectionColor} 10%,transparent)"`:""}>${partList(r)}</div>`:""}${attachmentRows(n,r.id)}`;
   };
-  const unchecked=rows.filter(r=>r.section || !r.checked), checked=rows.filter(r=>!r.section && r.checked);
-  return unchecked.map(rowHTML).join("") + `${!unchecked.some(r=>!r.section) && (listQuery || themeFilter) ? `<p class="subtle no-boxes">${ui("No matching boxes")}</p>` : ''}<div class="add-row">${tool("plus", "Add checklist item", "add-item")}${tool("divider", "Add section", "add-section")}</div>` + (checked.length ? `<div class="completed-label">${ui("Checked")} · ${checked.length}</div>${checked.map(rowHTML).join("")}` : "");
+  const unchecked=rows.filter(r=>r.section || !r.checked || expanded(r)), checked=rows.filter(r=>!r.section && r.checked && !expanded(r));
+  return unchecked.map(rowHTML).join("") + `${!rows.some(r=>!r.section) && (listQuery || themeFilter) ? `<p class="subtle no-boxes">${ui("No matching boxes")}</p>` : ''}<div class="add-row">${tool("plus", "Add checklist item", "add-item")}${tool("divider", "Add section", "add-section")}</div>` + (checked.length ? `<div class="completed-label">${checkedLabel(n,checked)}</div>${checked.map(rowHTML).join("")}` : "");
 }
+
+
 function resize(el) {
   const scrollTop = $(".editor-scroll")?.scrollTop;
   el.style.height = "0px";
@@ -557,7 +788,7 @@ function resize(el) {
   if (scrollTop != null) $(".editor-scroll").scrollTop = scrollTop;
 }
 function focusRow(id, cursor = null) {
-  const field = $(`[data-field="row"][data-id="${id}"], [data-field="box-contents"][data-id="${id}"]`);
+  const field = $(`[data-field="row"][data-id="${id}"], [data-field="box-contents"][data-id="${id}"], [data-field="box-label"][data-id="${id}"]`);
   field?.focus();
   if (field && cursor != null) field.setSelectionRange(cursor, cursor);
   field?.scrollIntoView({ block: "nearest" });
@@ -568,6 +799,11 @@ function stampFields(r) {
 }
 function addRow(section = false, after = null) {
   const row = newItem(section);
+  const note=current();
+  const pivot=after?note.items.findIndex(r=>r.id===after):note.items.length-1;
+  if (!section) folds.delete(note.items.slice(0,pivot+1).findLast(r=>r.section)?.id);
+  if (section) tintSection(note,row,note.items.filter(r=>r.section).length);
+  listQuery=""; themeFilter=null;
   editNote((n) => {
     const index = after
       ? n.items.findIndex((r) => r.id === after) + 1
@@ -590,6 +826,7 @@ function splitRow(field) {
   const offset=field.dataset.field === "box-contents" ? source.text.length-field.value.length : 0;
   const start=offset+field.selectionStart, end=offset+field.selectionEnd;
   const prefix=n.kind === "storage" ? storagePrefix(n) : "";
+  folds.delete(sections(n.items).parents.get(source.id));
   const row={...newItem(),...(n.kind === "timestamped" ? timestamp() : {}),text:prefix+source.text.slice(end),checked:source.checked};
   editNote(n=>{
     const index=n.items.findIndex(r=>r.id===source.id);
@@ -641,7 +878,7 @@ function showDialog(title, html, context = null) {
   snapshotDialog();
 }
 const swatches = (color, action = "color") =>
-  `<div class="swatches" aria-label="${ui("Color")}"><button class="swatch none" type="button" aria-label="${ui("No color")}" aria-pressed="${!color}" data-action="${action}" data-color=""><span class="swatch-frame">${icon("close")}</span></button>${palette.map((c, i) => `<button class="swatch" type="button" style="--swatch:${c}" aria-label="${ui(["Mint", "Amber", "Lilac", "Blue", "Teal", "Rose", "Peach", "Olive"][i])}" aria-pressed="${color === c}" data-action="${action}" data-color="${c}"><span class="swatch-frame"><span class="swatch-fill"></span></span></button>`).join("")}</div>`;
+  `<div class="swatches" aria-label="${ui("Color")}"><button class="swatch none" type="button" aria-label="${ui("No color")}" aria-pressed="${!color}" data-action="${action}" data-color=""><span class="swatch-frame">${icon("close")}</span></button>${palette.map((c, i) => `<button class="swatch" type="button" style="--swatch:${c}" aria-label="${ui(["Mint", "Amber", "Lavender", "Blue", "Teal", "Pink", "Peach", "Olive","Coral","Rose","Orchid","Periwinkle","Sky","Turquoise","Sage","Lime","Butter","Sand","Silver","Slate"][i])}" aria-pressed="${color === c}" data-action="${action}" data-color="${c}"><span class="swatch-frame"><span class="swatch-fill"></span></span></button>`).join("")}</div>`;
 function tagsDialog() {
   const n = current();
   showDialog("Color", `${swatches(n.color)}
@@ -767,6 +1004,7 @@ async function handleAction(event) {
   const action = button.dataset.action,
     id = button.dataset.id;
   if (action === "row-order" && Date.now() < ignoreGripClickUntil) return;
+  if (action === "open" && event.detail && Date.now() < ignoreTileClickUntil) return;
   if (["filter", "filter-all"].includes(action)) event.stopPropagation();
   const keepMenu = ["filter", "filter-all"].includes(action), menuToken = navigation()?.menu?.token;
   if (!keepMenu) closeMenuElements();
@@ -841,13 +1079,65 @@ async function handleAction(event) {
       editNote(convertNote, {message:current().list ? "Converted to note" : "Converted to list"});
       (current().list ? $(".row-text") : $(".note-body"))?.focus();
       break;
+    case "box-mode": {
+      const area=$(".editor-scroll"), top=area.getBoundingClientRect().top;
+      const row=[...area.querySelectorAll("[data-row]")].find(el=>el.getBoundingClientRect().bottom>=top);
+      current().boxSections=!current().boxSections; persist(); renderAll();
+      if (row && $(".editor-scroll").scrollTop>0) $(`[data-row="${row.dataset.row}"]`)?.scrollIntoView({block:"start"});
+      break;
+    }
+    case "add-part":
+    case "remove-part":
+      editPart(id,Number(button.dataset.part)||0,action==="add-part"?"add":"remove"); break;
+    case "shop-sort": {
+      const choices=routes();
+      const route=choices.find(r=>r.id===($("#route")?.value||""));
+      editNote(n=>sortShopping(n,route.items),{message:"Sorted by store order"});
+      break;
+    }
+    case "floating":
+      await floating.open(); break;
+    case "fold":
+      if (folds.has(id)) folds.delete(id); else folds.add(id);
+      renderAll();
+      $(`[data-action="fold"][data-id="${id}"]`)?.focus({preventScroll:true});
+      break;
+    case "add-here": {
+      const rows=current().items;
+      let i=rows.findIndex(r=>r.id===id);
+      while (i+1<rows.length && !rows[i+1].section) i++;
+      const after=rows.slice(0,i+1).findLast(r=>r.section || !r.checked);
+      addRow(false,after.id); break;
+    }
+    case "deep-copy":
+    case "deep-paste":
+      transfer(action==="deep-copy"); break;
+    case "copy-transfer":
+      try { await navigator.clipboard.writeText($("#transfer").value); dismissDialog(); notify("Copied"); }
+      catch { $("#transfer").select(); $("#transfer-error").textContent=ui("Clipboard unavailable. Select the text to copy it."); }
+      break;
+    case "save-transfer": {
+      const a=document.createElement("a");
+      a.href=URL.createObjectURL(new Blob([$("#transfer").value],{type:"application/json"}));
+      a.download="Sir-Knote-list.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),60000); break;
+    }
+    case "open-transfer": $("#list-file").click(); break;
+    case "preview-transfer": reviewTransfer(); break;
+    case "apply-transfer": {
+      const {plan,before}=dialogContext;
+      if (!plan || JSON.stringify(current())!==JSON.stringify(before)) {
+        $("#transfer-error").textContent=ui("This list changed. Review it again."); break;
+      }
+      dismissDialog(); editNote(n=>Object.assign(n,plan.after),{message:"List updated"}); break;
+    }
+
     case "sections":
-      showDialog("Sections",current().items.filter(r=>r.section).map((r,i) =>
-        `<button class="settings-row" data-action="jump-section" data-id="${r.id}">${esc(r.text || ui("Untitled section") + " · " + (i+1))}</button>`).join(""),{type:"sections"});
+      showDialog("Sections",[...sections(current().items).labels].map(([id,name]) =>
+        `<button class="settings-row" data-action="jump-section" data-id="${id}">${esc(name)}</button>`).join(""),{type:"sections"});
       break;
     case "jump-section":
       dismissDialog();
-      focusRow(id);
+      $(`[data-row="${id}"]`)?.scrollIntoView({block:"start"});
       break;
     case "history":
       journal.checkpoint(book,true);
@@ -915,7 +1205,7 @@ async function handleAction(event) {
       renderGrid();
       break;
     case "sort-overview":
-      book.sort = button.dataset.sort;
+      searchOrder=null; book.sort = button.dataset.sort;
       persist(); renderAll();
       break;
     case "storage-theme":
@@ -962,19 +1252,25 @@ async function handleAction(event) {
       editNote(
         (n) =>
           n.items.forEach((r) => {
-            if (!r.section) r.checked = true;
+            checkItem(r,true,n.kind);
           }),
         { message: "All items checked" },
       );
       break;
     case "uncheck-all":
-      editNote((n) => n.items.forEach((r) => (r.checked = false)), {
+      editNote((n) => n.items.forEach(r => checkItem(r,false,n.kind)), {
         message: "All items unchecked",
       });
       break;
     case "delete-checked":
       editNote(
-        (n) => { n.items = n.items.filter(r=>r.section || !r.checked); n.files=(n.files||[]).filter(f=>!f.rowId || n.items.some(r=>r.id===f.rowId)); },
+        (n) => { n.items = n.items.filter(r=>{
+          if (n.kind==="storage" && n.boxSections && !r.section && storageBox(r.text)) {
+            if (contents(r).some(p=>p.checked)) editContents(r,items=>{ for(let i=items.length-1;i>=0;i--) if(items[i].checked) items.splice(i,1); });
+            return true;
+          }
+          return r.section || !r.checked;
+        }); n.files=(n.files||[]).filter(f=>!f.rowId || n.items.some(r=>r.id===f.rowId)); },
         { message: "Checked items deleted" },
       );
       break;
@@ -1064,7 +1360,8 @@ async function handleAction(event) {
       break;
     }
     case "kind":
-      editNote((n) => { n.kind = button.dataset.kind; if(n.kind === "timestamped") stampRows(n); });
+      listQuery=""; themeFilter=null;
+      editNote(n=>chooseKind(n,button.dataset.kind));
       tagsDialog();
       break;
     case "undo-tag": {
@@ -1200,18 +1497,70 @@ function noteContext(id) {
 app.addEventListener("contextmenu", (e) => {
   const tile = e.target.closest(".tile");
   if (!tile) return;
-  e.preventDefault(); noteContext(tile.dataset.id);
+  e.preventDefault(); if (!tileHold?.timer) noteContext(tile.dataset.id);
 });
-let tileHold;
-app.addEventListener("pointerdown", e=>{
-  const tile=e.target.closest(".tile");
-  if(!tile || e.pointerType==='mouse')return;
-  const x=e.clientX,y=e.clientY;
-  tileHold={x,y,timer:setTimeout(()=>{tileHold=null; noteContext(tile.dataset.id);},600)};
+let tileHold, ignoreTileClickUntil=0;
+function endTileDrag(commit) {
+  if (!tileHold) return;
+  const {tile,over,after,active,timer}=tileHold;
+  clearTimeout(timer);
+  tileHold=null;
+  tile.classList.remove("moving");
+  over?.classList.remove("before-note","after-note");
+  if (!active) return;
+  ignoreTileClickUntil=Date.now()+450;
+  if (!commit || !over || over===tile) return;
+  const ordered=sortNotes(book.notes,book.sort);
+  const note=ordered.find(n=>n.id===tile.dataset.id), target=ordered.find(n=>n.id===over.dataset.id);
+  if (!note || !target) return;
+  const rest=ordered.filter(n=>n!==note);
+  rest.splice(rest.indexOf(target)+Number(after),0,note);
+  change(()=>{
+    note.pinned=target.pinned;
+    rest.forEach((n,i)=>n.overviewOrder=i);
+    book.sort="manual"; searchOrder=null;
+  },{message:"Notes reordered"});
+}
+app.addEventListener("pointerdown",e=>{
+  const tile=e.target.closest("#workspace .tile");
+  if(!tile || selecting || e.button!==0) return;
+  endTileDrag(false);
+  const state=tileHold={tile,x:e.clientX,y:e.clientY,pointer:e.pointerId};
+  if(e.pointerType!=="mouse") state.timer=setTimeout(()=>{
+    state.ready=true; tile.classList.add("moving");
+    navigator.vibrate?.(10);
+  },450);
+  else state.ready=true;
 });
-app.addEventListener("pointermove",e=>{ if(tileHold && Math.hypot(e.clientX-tileHold.x,e.clientY-tileHold.y)>8){clearTimeout(tileHold.timer);tileHold=null;} });
-for(const type of ['pointerup','pointercancel']) app.addEventListener(type,()=>{if(tileHold)clearTimeout(tileHold.timer);tileHold=null;});
-
+app.addEventListener("pointermove",e=>{
+  const state=tileHold;
+  if(!state || state.pointer!==e.pointerId || Math.hypot(e.clientX-state.x,e.clientY-state.y)<8) return;
+  if(!state.ready) {endTileDrag(false); return;}
+  state.active=true; state.tile.classList.add("moving");
+  state.tile.setPointerCapture(e.pointerId);
+  const over=document.elementFromPoint(e.clientX,e.clientY)?.closest("#workspace .tile");
+  state.over?.classList.remove("before-note","after-note");
+  state.over=over;
+  if(!over || over===state.tile) return;
+  const rect=over.getBoundingClientRect();
+  state.after=e.clientX>rect.left+rect.width/2;
+  over.classList.add(state.after?"after-note":"before-note");
+  const area=$("#workspace"), bounds=area.getBoundingClientRect();
+  if (e.clientY>bounds.bottom-45) area.scrollBy(0,20);
+  if (e.clientY<bounds.top+45) area.scrollBy(0,-20);
+});
+app.addEventListener("touchmove",e=>{
+  if(tileHold?.ready && e.cancelable) e.preventDefault();
+},{passive:false});
+document.addEventListener("pointerup",e=>{
+  if(!tileHold || tileHold.pointer!==e.pointerId)return;
+  const held=tileHold.ready && !tileHold.active && e.pointerType!=="mouse";
+  const id=tileHold.tile.dataset.id;
+  endTileDrag(true);
+  if(held) {ignoreTileClickUntil=Date.now()+450;noteContext(id);}
+});
+document.addEventListener("pointercancel",()=>endTileDrag(false));
+window.addEventListener("blur",()=>endTileDrag(false));
 document.addEventListener("click", e => {
   const open = [...document.querySelectorAll("details.menu[open]")];
   if (navigation()?.menu && !open.some(menu => menu.contains(e.target))) dismissMenus();
@@ -1237,6 +1586,11 @@ app.addEventListener("input", (e) => {
     document.querySelectorAll(".row-text").forEach(resize);
     return;
   }
+  if (field==="part") {
+    const {id,part}=e.target.dataset;
+    editNote(n=>editContents(n.items.find(r=>r.id===id),items=>items[part].text=e.target.value),{group:"part:"+id+":"+part,render:false});
+    resize(e.target); floating.sync(e.target); return;
+  }
   if (!["title", "body", "row", "box-label", "box-contents", "stampDate", "stampTime"].includes(field)) return;
   const value = e.target.value,
     id = e.target.dataset.id;
@@ -1245,9 +1599,18 @@ app.addEventListener("input", (e) => {
       if (field === "box-label" || field === "box-contents") {
         const row=n.items.find(r=>r.id===id);
         const label=$(`[data-field="box-label"][data-id="${id}"]`).value;
-        const contents=$(`[data-field="box-contents"][data-id="${id}"]`).value;
+        const contents=$(`[data-field="box-contents"][data-id="${id}"]`)?.value ?? storageBox(row.text)?.contents ?? "";
         row.text = `${label} - ${contents}`;
-        $(`[data-row="${id}"] .box-theme`).textContent = themeLabel(storageTheme(row.text));
+        if (row.parts && field==="box-contents" && row.partsText!==contents) {
+          const previous=row.parts;
+          const values=contents.split(/,\s*|\n/);
+          if (values.length===previous.length) {
+            row.parts=previous.map((part,index)=>({...part,text:values[index]}));
+            row.partsText=contents;
+          }
+        }
+        const theme=$(`[data-row="${id}"] .box-theme`);
+        if (theme) theme.textContent=themeLabel(storageTheme(row.text));
       } else if (field === "stampDate" || field === "stampTime") {
         const row=n.items.find(r=>r.id===id); row[field]=value;
         const holder=$(`[data-row="${id}"] .stamp-fields`);
@@ -1260,9 +1623,19 @@ app.addEventListener("input", (e) => {
     { group: `${openId}:${field}:${id || ""}`, render: false },
   );
   resize(e.target);
-
+  if (field==="row") refreshChecked();
+  floating.sync(e.target);
 });
 app.addEventListener("change", (e) => {
+  if (e.target.dataset.field === "part-check") {
+    const {id,part}=e.target.dataset;
+    editNote(n=>editContents(n.items.find(r=>r.id===id),items=>items[part].checked=e.target.checked,false));
+    $(`[data-field="part-check"][data-id="${id}"][data-part="${part}"]`)?.focus({preventScroll:true});
+    return;
+  }
+  if (e.target.id==="route") {
+    editNote(n=>n.storeOrderId=e.target.value); return;
+  }
   if(e.target.dataset.picker) {
     const field=e.target.dataset.picker, id=e.target.dataset.id, value=e.target.value;
     if(value) editNote(n => n.items.find(r=>r.id===id)[field]=value);
@@ -1272,7 +1645,7 @@ app.addEventListener("change", (e) => {
   if (e.target.dataset.field === "checked") {
     const id = e.target.dataset.id;
     editNote(
-      (n) => (n.items.find((r) => r.id === id).checked = e.target.checked),
+      n => {const row=n.items.find(r=>r.id===id);checkItem(row,e.target.checked,n.kind);if (!row.checked) folds.delete(sections(n.items).parents.get(row.id));},
     );
     $(`[data-field="checked"][data-id="${id}"]`)?.focus();
   }
@@ -1353,6 +1726,7 @@ dialog.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   const typing = e.target.matches("input,textarea,[contenteditable=true]");
   if (dialog.open) return;
+  if(e.key==="Escape" && tileHold) {endTileDrag(false); return;}
   if(e.target.matches('.tile') && ((e.shiftKey && e.key==='F10') || e.key==='ContextMenu')) {
     e.preventDefault(); noteContext(e.target.dataset.id); return;
   }
@@ -1383,6 +1757,19 @@ document.addEventListener("keydown", (e) => {
     else if(selecting) dismissSelection();
     else if (openId) go(null);
   }
+  if (e.target.dataset.field==="part" && !e.shiftKey && !e.isComposing) {
+    const {id,part}=e.target.dataset;
+    const i=+part;
+    if (e.key==="Enter") {
+      e.preventDefault();
+      editPart(id,i,"split",e.target.selectionStart,e.target.selectionEnd);
+    } else if (e.key==="Backspace" && !e.target.selectionStart && !e.target.selectionEnd && i>0) {
+      e.preventDefault(); editPart(id,i,"join");
+    } else if (e.altKey && ["ArrowUp","ArrowDown"].includes(e.key)) {
+      e.preventDefault(); editPart(id,i,e.key==="ArrowUp"?"up":"down");
+    }
+    return;
+  }
   if(["stampDate","stampTime"].includes(e.target.dataset.field) && e.key === "Enter" && !e.isComposing) {
     e.preventDefault();
     const next=e.target.dataset.field === "stampDate" ? "stampTime" : "row";
@@ -1390,7 +1777,9 @@ document.addEventListener("keydown", (e) => {
   }
   if(e.target.dataset.field === "box-label" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    $(`[data-field="box-contents"][data-id="${e.target.dataset.id}"]`)?.focus();
+    const id=e.target.dataset.id;
+    const target=$(`[data-field="box-contents"][data-id="${id}"],[data-field="part"][data-id="${id}"]`);
+    if (target) target.focus(); else editPart(id,0,"add");
     return;
   }
   if(e.target.dataset.field === "box-label" && e.key === "Backspace" && e.target.selectionStart === 0 && e.target.selectionEnd === 0 && !e.isComposing) {
@@ -1595,6 +1984,41 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("popstate", restoreNavigation);
 window.addEventListener("hashchange", restoreNavigation);
+
+app.addEventListener("paste",e=>{
+  if (!isFood(current()?.kind) || e.target.dataset.field!=="row") return;
+  const row=current().items.find(r=>r.id===e.target.dataset.id);
+  if (!row || row.section || row.checked || row.text.trim() || row.recipe || row.meta) return;
+  const lines=e.clipboardData.getData("text/plain").split(/\r\n?|\n/).map(x=>x.trim()).filter(Boolean);
+  if (lines.length<2) return;
+  e.preventDefault();
+  const added=lines.slice(1).map(text=>({...newItem(),text}));
+  editNote(n=>{ row.text=lines[0]; n.items.splice(n.items.indexOf(row)+1,0,...added); });
+  focusRow(added.at(-1).id,added.at(-1).text.length);
+});
+dialog.addEventListener("input",e=>{
+  if (e.target.id==="transfer") {$("#review").innerHTML=""; dialogContext.plan=null;}
+});
+dialog.addEventListener("change",async e=>{
+  if (e.target.id==="include-history") {
+    $("#transfer").value=deepCopy(current(),e.target.checked?journal.entries(openId):[]);
+    return;
+  }
+  if (e.target.id!=="list-file") return;
+  const target=$("#transfer"), file=e.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size>16000000) throw Error(ui("Invalid list. Paste a complete Deep Copy."));
+    const data=await file.text();
+    if (target.isConnected) {target.value=data; reviewTransfer();}
+  } catch(error) {if(target.isConnected) $("#transfer-error").textContent=error.message;}
+});
+document.fonts.ready.then(fitTitles);
+window.addEventListener("resize",()=>{
+  if (!openId) fitTitles();
+  else document.querySelectorAll(".editor textarea").forEach(resize);
+});
+
 
 async function start() {
   try {
